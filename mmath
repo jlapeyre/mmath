@@ -60,7 +60,7 @@ Mathematica (MathKernel) options (only these are allowed and passed through):
 
   Licensing:
     -activate ACTKEY       Activate Mathematica with a key and exit.
-    -licenseid             Show your $LicenseID and exit.
+    -licenseid             Show the value of $LicenseID and exit.
     -licenseinfo           Show detailed license info and exit.
     -lmverbose             Print info about MathLM communication.
     -pwfile FILE           Use the password file instead of standard activation.
