@@ -2,7 +2,6 @@ Commandline flags to `math` are found [here](https://reference.wolfram.com/langu
 
 ### Modification/configuration of `rlwrap`
 
-
 Edited the perl and python scripts (installed with `rlwrap` package) to use ctrl-g for
 fzf search rather than ctrl-f. Otherwise, forward-char would be clobbered.
 These files are

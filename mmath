@@ -1,5 +1,7 @@
 #!/bin/sh
 
+MATH_EXE=/usr/local/bin/math
+
 PROMPT_COLOR="Cyan"
 USE_C=1
 USE_R=1
@@ -27,12 +29,14 @@ MK_OPTS="
 
 print_help() {
     cat <<EOF
-mmath – A wrapper for Mathematica's CLI (math) with rlwrap features
+mmath – REPL features for Mathematica's CLI (math)
 
 Usage:
   mmath [wrapper options] [Mathematica options]
 
-Wrapper options (configure rlwrap behavior):
+`mmath` configures `rlwrap` for use with Mathematica's native REPL.
+
+Options configuring `rlwrap`:
 
   -p COLOR, --prompt-color=COLOR
       Set color of the prompt (default: Cyan). If the color is capitalized,
@@ -51,16 +55,16 @@ Wrapper options (configure rlwrap behavior):
       rlwrap's -z handle_hotkeys.
 
   --no-f
-      Do NOT enable TAB completion of Mathematica reserved words taken from ~/bin/mma_words.
+      Do NOT enable TAB completion of Mathematica reserved words taken from ~/.Wolfram/mma_words.
 
   -h, --help
       Show this help and exit.
 
-Mathematica (MathKernel) options (only these are allowed and passed through):
+Mathematica (MathKernel) options:
 
   Licensing:
     -activate ACTKEY       Activate Mathematica with a key and exit.
-    -licenseid             Show the value of $LicenseID and exit.
+    -licenseid             Show your $LicenseID and exit.
     -licenseinfo           Show detailed license info and exit.
     -lmverbose             Print info about MathLM communication.
     -pwfile FILE           Use the password file instead of standard activation.
@@ -82,7 +86,7 @@ Mathematica (MathKernel) options (only these are allowed and passed through):
 
 Additional notes:
   - The -rawterm option is always enabled for the best interactive readline support; you do not need to set it.
-  - Any unrecognized/math options not listed above are ignored with a warning. This prevents typos from causing confusion.
+  - Any unrecognized/math options not listed above are ignored with a warning.
   - Arguments after a recognized MathKernel option that requires a value (e.g., -initfile myfile) are passed as expected.
 
 Examples:
@@ -174,4 +178,4 @@ RLWRAP_OPTS="$RLWRAP_OPTS -s 10000"
 # Do not add an extra space after word completion.
 RLWRAP_OPTS="$RLWRAP_OPTS --extra-char-after-completion="
 
-eval exec rlwrap $RLWRAP_OPTS /usr/local/bin/math $MATH_ARGS -rawterm
+eval exec rlwrap $RLWRAP_OPTS "$MATH_EXE" $MATH_ARGS -rawterm
