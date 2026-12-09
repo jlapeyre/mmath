@@ -3,18 +3,86 @@
 Notes for working on mmath. User documentation is in [README.md](README.md);
 the improvement plan and its progress are in [plan.md](plan.md).
 
+## Layout
+
+```
+mmath                      the script (bash 3.2+)
+install.sh                 installs to $PREFIX/bin and $PREFIX/share/mmath
+share/                     mmath's data directory, installed as-is
+  symbols.txt              names to complete (generated)
+  named_chars.txt          named characters (generated)
+  mmath.inputrc            readline settings
+  session.wl               kernel hook: exports session names via $Post
+  filters/mmath_filter     rlwrap filter (Python): completion and fzf
+tools/make-wordlists.wls   generates the two word lists from a kernel
+test/args.sh               command-line tests (mmath --dry-run)
+test/test_filter.py        unit tests for the filter's completion logic
+```
+
+When run from the repository, mmath uses `share/` next to it; when
+installed, `../share/mmath` relative to itself.
+
 ## Testing
 
-* `test/args.sh` checks command-line handling through `mmath --dry-run`, with
-  a fake kernel. It needs neither Mathematica nor rlwrap.
-* Run `shellcheck mmath install.sh test/args.sh`.
+* `test/args.sh` checks command-line handling through `mmath --dry-run`. It
+  puts fake `math`, `rlwrap`, `python3` and `fzf` on a PATH of its own, so it
+  needs neither Mathematica nor rlwrap, and its results don't depend on what
+  is installed.
+* `python3 -m unittest discover -s test` runs the filter's unit tests.
+* Run `shellcheck mmath install.sh test/args.sh` and
+  `flake8 --max-line-length=100 share/filters/mmath_filter test/test_filter.py`.
 * mmath must keep working with bash 3.2 (macOS's `/bin/bash`). To test with
   it: `podman run --rm -v "$PWD":/src:ro,Z docker.io/library/bash:3.2 bash -c
-  'cd /tmp && /src/test/args.sh'`.
+  'cd /tmp && /src/test/args.sh'`. bash 3.2 and 5.2 differ in
+  `${var//pattern/replacement}`: quote both the pattern and the replacement
+  when they contain backslashes.
 * To try mmath against the real kernel without touching your own history, run
   it with `HOME` set to a scratch directory that has a symlink `.Wolfram` to
-  `~/.Wolfram` (the kernel needs its licensing files there). The `pexpect`
-  Python module is handy for scripting such sessions.
+  `~/.Wolfram` (the kernel needs its licensing files there), or pass
+  `--history-file`. The `pexpect` Python module is handy for scripting such
+  sessions: send `\t` and read what comes back.
+
+## rlwrap filter notes
+
+Learned while writing `mmath_filter` (rlwrap 0.47.1):
+
+* rlwrap 0.47 can't run a filter given by absolute path; it prepends its
+  filter directory. mmath sets `RLWRAP_FILTERDIR` to `share/filters` and runs
+  `-z mmath_filter`. The filter then finds rlwrap's `rlwrapfilter.py` through
+  `MMATH_RLWRAP_FILTERDIR`, which mmath finds next to the `rlwrap` binary.
+* TAB only reaches the filter if completion is on, which takes `-f FILE`
+  (or `-c`). mmath passes `-f symbols.txt` and the filter ignores rlwrap's own
+  list.
+* The completion handler gets the **whole line**, not the part before the
+  cursor, plus the word being completed. The filter assumes the cursor is at
+  the end of the line, or after the last occurrence of the word.
+* The candidates the handler returns replace the word; they don't need to
+  start with it.
+* `tweak_readline_oob("rl_completer_word_break_characters", ...)` and
+  `tweak_readline_oob("rl_completer_quote_characters", '"')`, sent once at
+  startup, change how readline finds the word. With `"` as a quote character,
+  the word inside an open string is everything after the quote, so a whole
+  path is completed at once, and readline adds the closing `"` after a
+  single file match (but not after a directory ending in `/`).
+* A filter that raises an exception ends the rlwrap session. Every handler
+  catches its errors and reports them with `warn`.
+* The Python module's `cwd()` returns the filter's own directory; the filter
+  reads `/proc/$RLWRAP_COMMAND_PID/cwd` instead (Linux only).
+* fzf runs from the hotkey handler: it reads the candidates from a pipe and
+  draws on `/dev/tty`.
+
+## Kernel notes
+
+* Several `-run` options are allowed; they run in order, after `init.m`.
+* `$Post` runs after every input, including `;`-terminated ones, `Null`, and
+  `:=` definitions.
+* `-run` doesn't create an `In[n]`, so the session hook leaves numbering
+  alone. A whole `-run` string is parsed before it is evaluated, so symbols
+  it mentions are created in the context current at the start.
+* With `-script`, `Print` writes plain text; adding `-noprompt` makes it
+  print strings in InputForm (with quotes).
+* `Names["System`*"]` includes about 170 formal symbols made of private-use
+  characters; the word-list generator leaves them out.
 
 ## History file location
 
@@ -30,9 +98,10 @@ Commandline flags to `math` are found [here](https://reference.wolfram.com/langu
 ## Modification/configuration of `rlwrap` (historical)
 
 These edits to system files were undone when the rlwrap 0.47.1 package was
-installed (2026-01-21), and mmath doesn't depend on them. Editing files under
-`/usr/share` isn't a sustainable way to install anything; the plan is for
-mmath to ship its own rlwrap filter instead (plan.md, Phase 2).
+installed (2026-01-21). Since v0.2.0 mmath ships its own filter
+(`share/filters/mmath_filter`) and uses neither `handle_hotkeys` nor `-c`, so
+none of this is needed any more. The old `"\C-g": rlwrap-hotkey` line was
+removed from `~/.inputrc` on 2026-12-08 (backup: `~/.inputrc.bak-mmath`).
 
 Edited the perl and python scripts (installed with `rlwrap` package) to use ctrl-g for
 fzf search rather than ctrl-f. Otherwise, forward-char would be clobbered.
