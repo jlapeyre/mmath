@@ -37,28 +37,28 @@ straight from this directory.
 
 ## Using it
 
-| Key | Does |
-|---|---|
-| TAB | Complete what you are typing (see below). With several matches, the first TAB lists them. |
-| Shift-Tab | Cycle backward through the matches |
-| Up, Down | Previous and next input |
-| Ctrl-R | Search history with fzf: type to narrow, Enter to pick, Esc to cancel. Without fzf, readline's own search. |
-| Ctrl-G | Cancel (a search, or the line) |
-| Ctrl-D | Quit (or `Quit[]`) |
+| Key       | Does                                                                                                       |
+| --------- | ---------------------------------------------------------------------------------------------------------- |
+| TAB       | Complete what you are typing (see below). With several matches, the first TAB lists them.                  |
+| Shift-Tab | Cycle backward through the matches                                                                         |
+| Up, Down  | Previous and next input                                                                                    |
+| Ctrl-R    | Search history with fzf: type to narrow, Enter to pick, Esc to cancel. Without fzf, readline's own search. |
+| Ctrl-G    | Cancel (a search, or the line)                                                                             |
+| Ctrl-D    | Quit (or `Quit[]`)                                                                                         |
 
 All the usual readline (bash-style) editing keys work. When you type `]`,
 `)` or `}`, the cursor briefly jumps to the matching bracket.
 
 **What TAB completes** depends on what is before the cursor:
 
-| You typed | TAB offers | Example |
-|---|---|---|
-| a name | Mathematica's names and the names you have defined | `FullSimp` → `FullSimplify`, `myFun` → `myFunction` |
-| a `$` name | the same | `$Vers` → `$Version` |
-| `\[` | named characters | `\[Alph` → `\[Alpha]` |
-| a context | names in it | `Developer`ToPack` → `Developer`ToPackedArray` |
-| inside a string | file names, relative to the kernel's directory | `Import["data/re` → `Import["data/results.csv"` |
-| inside a comment | nothing | |
+| You typed        | TAB offers                                         | Example                                             |
+| ---------------- | -------------------------------------------------- | --------------------------------------------------- |
+| a name           | Mathematica's names and the names you have defined | `FullSimp` → `FullSimplify`, `myFun` → `myFunction` |
+| a `$` name       | the same                                           | `$Vers` → `$Version`                                |
+| `\[`             | named characters                                   | `\[Alph` → `\[Alpha]`                               |
+| a context        | names in it                                        | `Developer`ToPack` → `Developer`ToPackedArray`      |
+| inside a string  | file names, relative to the kernel's directory     | `Import["data/re` → `Import["data/results.csv"`     |
+| inside a comment | nothing                                            |                                                     |
 
 Names you define (`f[x_] := ...`, `data = ...`) can be completed after you
 press Enter, as can names from packages you load and names defined in your
@@ -72,18 +72,18 @@ it leaves in place).
 
 Run `mmath --help` for the full list. In short:
 
-| Option | Does |
-|---|---|
-| `-p`, `--prompt-color COLOR` | Prompt color (default `Cyan`; capitalized is bold; or an ANSI code like `'1;31'`) |
-| `--no-symbol-completion` | Don't complete Mathematica names or named characters |
-| `--no-file-completion` | Don't complete file names inside strings |
-| `--no-session-completion` | Don't complete names defined in the session (and don't load the kernel hook that exports them) |
-| `--no-fzf` | Keep readline's own Ctrl-R search |
-| `--kernel PATH` | Kernel to run |
-| `--history-file FILE` | History file (default `~/.mmath_history`) |
-| `--dry-run` | Print the command mmath would run, and exit |
-| `--rlwrap-opts OPTS` | Extra rlwrap options (see [How it works](#how-it-works)) |
-| `--` | Pass everything after it to the kernel unchanged |
+| Option                       | Does                                                                                           |
+| ---------------------------- | ---------------------------------------------------------------------------------------------- |
+| `-p`, `--prompt-color COLOR` | Prompt color (default `Cyan`; capitalized is bold; or an ANSI code like `'1;31'`)              |
+| `--no-symbol-completion`     | Don't complete Mathematica names or named characters                                           |
+| `--no-file-completion`       | Don't complete file names inside strings                                                       |
+| `--no-session-completion`    | Don't complete names defined in the session (and don't load the kernel hook that exports them) |
+| `--no-fzf`                   | Keep readline's own Ctrl-R search                                                              |
+| `--kernel PATH`              | Kernel to run                                                                                  |
+| `--history-file FILE`        | History file (default `~/.mmath_history`)                                                      |
+| `--dry-run`                  | Print the command mmath would run, and exit                                                    |
+| `--rlwrap-opts OPTS`         | Extra rlwrap options (see [How it works](#how-it-works))                                       |
+| `--`                         | Pass everything after it to the kernel unchanged                                               |
 
 Kernel options such as `-initfile`, `-noinit` and `-run` are passed through to
 the kernel. Batch and info options (`-script`, `-version`, `-licenseinfo`, …)
@@ -105,10 +105,10 @@ is accepted and ignored. They will be removed in a later release.
 
 **Environment variables**
 
-| Variable | Meaning |
-|---|---|
-| `MMATH_KERNEL` | Kernel to run if `--kernel` isn't given. Otherwise mmath runs `math` from your PATH, or `wolfram`. |
-| `MMATH_DATA_DIR` | Where to look first for mmath's data (`symbols.txt` and the rest). |
+| Variable         | Meaning                                                                                            |
+| ---------------- | -------------------------------------------------------------------------------------------------- |
+| `MMATH_KERNEL`   | Kernel to run if `--kernel` isn't given. Otherwise mmath runs `math` from your PATH, or `wolfram`. |
+| `MMATH_DATA_DIR` | Where to look first for mmath's data (`symbols.txt` and the rest).                                 |
 
 On macOS the kernel is usually not on your PATH. Set `MMATH_KERNEL` to the
 kernel inside the app bundle, for example
@@ -191,17 +191,17 @@ The `XXXXXX` is filled in when mmath really runs; the directory holds the
 session's readline settings and the exported names, and is removed when mmath
 exits.
 
-| Part | Purpose |
-|---|---|
-| `INPUTRC=...` | The session's readline settings: `mmath.inputrc`, your `~/.inputrc`, and the Ctrl-R binding |
-| `RLWRAP_FILTERDIR`, `-z mmath_filter` | Run mmath's filter |
-| `MMATH_*` | Settings for the filter |
-| `-C mmath` | Readline application name (for `$if mmath`) |
-| `-H FILE`, `-s 10000` | History file and size |
-| `-f FILE` | Turns TAB completion on (the filter supplies the matches) |
-| `-pCOLOR` | Prompt color |
-| `--extra-char-after-completion=` | Don't add a space after a completed name |
-| `-run '...session.wl...'` | Load the hook that exports your names |
+| Part                                  | Purpose                                                                                     |
+| ------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `INPUTRC=...`                         | The session's readline settings: `mmath.inputrc`, your `~/.inputrc`, and the Ctrl-R binding |
+| `RLWRAP_FILTERDIR`, `-z mmath_filter` | Run mmath's filter                                                                          |
+| `MMATH_*`                             | Settings for the filter                                                                     |
+| `-C mmath`                            | Readline application name (for `$if mmath`)                                                 |
+| `-H FILE`, `-s 10000`                 | History file and size                                                                       |
+| `-f FILE`                             | Turns TAB completion on (the filter supplies the matches)                                   |
+| `-pCOLOR`                             | Prompt color                                                                                |
+| `--extra-char-after-completion=`      | Don't add a space after a completed name                                                    |
+| `-run '...session.wl...'`             | Load the hook that exports your names                                                       |
 
 To pass more options to rlwrap, use `--rlwrap-opts`, for example
 `mmath --rlwrap-opts '-m -M .wl'` to edit long input in your `$EDITOR` with
