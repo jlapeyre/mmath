@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mmath's rlwrap filter: context-aware TAB completion and fzf history search.
+"""mmath's rlwrap filter: completion, fzf history search, and color.
 
 mmath runs it as `RLWRAP_FILTERDIR=<this dir> rlwrap -z mmath_filter ...`
 (rlwrap 0.47 can't run a filter given by absolute path). It is configured
@@ -12,6 +12,9 @@ through environment variables that mmath sets:
   MMATH_COMPLETE          what TAB completes: a comma-separated subset of
                           symbols,files,session
   MMATH_FZF               fzf command for Ctrl-R, or empty for none
+  MMATH_COLOR             1 to color the input line (after Enter) and output
+  MMATH_PROMPT_COLOR      the prompt's color (rlwrap -p), for Out[n]=
+  MMATH_COLORS            the user's color overrides (see DEFAULT_THEME)
 
 What TAB completes depends on the text before the cursor:
 
@@ -21,11 +24,16 @@ What TAB completes depends on the text before the cursor:
   anything else                Mathematica names, names defined in the
                                session, and context names such as Developer`
 
+With color on, the input line is recolored once you press Enter (readline
+can't color it while you type), and output is colored as it arrives: the
+Out[n]= label, the output expression, and message names.
+
 Uses only the Python standard library. A filter that raises an exception
 would end the whole rlwrap session, so every handler catches its errors.
 """
 
 import os
+import re
 import subprocess
 import sys
 
@@ -208,6 +216,252 @@ class Completer:
         return sorted(cands)
 
 
+# --- Color ------------------------------------------------------------------
+
+# Default colors (SGR codes) for each kind of token. MMATH_COLORS can
+# override them, as in "builtin=1;34:number=35"; an empty value turns a
+# kind off. `out` (the Out[n]= label) defaults to the prompt's color.
+DEFAULT_THEME = {
+    "builtin": "34",     # Mathematica's own names: blue
+    "number": "35",      # magenta
+    "string": "32",      # green
+    "comment": "90",     # gray
+    "pattern": "36",     # x_, _Integer, #, #1, &: cyan
+    "operator": "",      # not colored
+    "message": "1;31",   # Power::infy: bold red
+    "out": "",           # Out[n]=: the prompt's color
+}
+
+PROMPT_COLOR_NAMES = {
+    "black": "30", "red": "31", "green": "32", "yellow": "33",
+    "blue": "34", "purple": "35", "magenta": "35", "cyan": "36",
+    "white": "37",
+}
+
+SGR_RE = re.compile(r"^[0-9;]*$")
+
+
+def prompt_color_sgr(spec):
+    """SGR code for an rlwrap -p color: `cyan`, `Cyan` (bold) or `1;36`."""
+    code = PROMPT_COLOR_NAMES.get(spec.lower()) if spec else None
+    if code:
+        return ("1;" + code) if spec[0].isupper() else code
+    if spec and SGR_RE.match(spec):
+        return spec
+    return "1;36"
+
+
+def parse_theme(spec, prompt_color="Cyan"):
+    theme = dict(DEFAULT_THEME)
+    theme["out"] = prompt_color_sgr(prompt_color)
+    for item in (spec or "").split(":"):
+        key, eq, value = item.partition("=")
+        if eq and key in theme and SGR_RE.match(value):
+            theme[key] = value
+    return theme
+
+
+_IDENT = r"(?:[A-Za-z$]|\\\[[A-Za-z0-9]+\])(?:[A-Za-z0-9$]|\\\[[A-Za-z0-9]+\])*"
+_NAME = r"`?(?:%s`)*%s" % (_IDENT, _IDENT)
+TOKEN_RE = re.compile(r"""
+    (?P<comment> \(\* .*? (?:\*\)|$) )
+  | (?P<string> " (?:\\.|[^"\\])* (?:"|$) )
+  | (?P<pattern> (?:NAME)? _{1,3} (?:NAME)? \.? )
+  | (?P<name> NAME )
+  | (?P<slot> \#\#? (?:\d+|[A-Za-z][A-Za-z0-9]*)? | & )
+  | (?P<number> (?: \d+\^\^[0-9A-Za-z.]+ | \d+\.?\d* | \.\d+ )
+                (?: ``?[0-9.]* )? (?: \*\^[+-]?\d+ )? )
+  | (?P<space> \s+ )
+  | (?P<op> . )
+""".replace("NAME", _NAME), re.VERBOSE)
+
+# Out[3]= and Out[3]//MatrixForm= at the start of a line.
+OUT_LABEL_RE = re.compile(r"Out\[\d+\](?://[A-Za-z]+)?= ?")
+# Power::infy: and General::stop: at the start of a line.
+MESSAGE_RE = re.compile(r"[A-Za-z$][A-Za-z0-9$`]*::[A-Za-z0-9$]+:")
+# The input prompt, In[4]:=
+PROMPT_RE = re.compile(r"In\[\d+\]:= ?$")
+# Starts of lines that may still become one of the above. Output arrives in
+# chunks of up to 2 KB, so a label can be cut in two.
+LABEL_START_RE = re.compile(
+    r"(?:O|Ou|Out|Out\[\d*|Out\[\d+\](?://?[A-Za-z]*)?"
+    r"|[A-Za-z$][A-Za-z0-9$`]*(?:::?[A-Za-z0-9$]*)?)$")
+PROMPT_START_RE = re.compile(r"(?:I|In|In\[\d*|In\[\d+\](?::=?)?)$")
+
+# Lines longer than this are left alone (coloring them would be slow).
+MAX_COLOR_LINE = 4000
+
+
+def paint(text, sgr):
+    return "\x1b[%sm%s\x1b[0m" % (sgr, text) if sgr and text else text
+
+
+class CodeColorer:
+    """Color Wolfram Language code, or an output expression, token by token."""
+
+    def __init__(self, builtins, theme):
+        self.builtins = builtins
+        self.theme = theme
+
+    def color(self, text):
+        if not text or len(text) > MAX_COLOR_LINE:
+            return text
+        t = self.theme
+        out = []
+        for m in TOKEN_RE.finditer(text):
+            kind, s = m.lastgroup, m.group()
+            if kind == "name":
+                out.append(paint(s, t["builtin"]) if s in self.builtins else s)
+            elif kind == "slot":
+                out.append(paint(s, t["pattern"]))
+            elif kind in ("space",):
+                out.append(s)
+            elif kind == "op":
+                out.append(paint(s, t["operator"]))
+            else:
+                out.append(paint(s, t[kind]))
+        return "".join(out)
+
+
+class OutputColorer:
+    """Color the kernel's output as it streams in, line by line.
+
+    Out[n]= blocks are colored as expressions, and message names
+    (Power::infy:) in the message color; other output (Print, ...) is left
+    alone. In 2D output, lines above the Out[n]= label (exponents,
+    numerators) come first, after a blank line. So after a blank line, lines
+    that start with a space are held back until it is clear whether a label
+    follows. A line without a newline (a prompt, or output still being
+    written) is passed on at once, colored if it is part of an Out block,
+    unless it could still become a label; then it waits for the rest of the
+    line (or for the prompt: see take_pending).
+    """
+
+    MAX_HELD = 50
+
+    def __init__(self, code_colorer, theme):
+        self.code = code_colorer
+        self.theme = theme
+        self.reset()
+
+    def reset(self):
+        """Call when new input is sent: new output starts."""
+        self.in_out = False       # inside an Out[n]= block
+        self.after_blank = False  # the previous line was blank
+        self.held = []            # held-back lines: (text, line ending)
+        self.pending = ""         # held-back start of a line
+        self.mid_line = False     # the last text passed on had no newline
+        self.mid_line_expr = False
+
+    def take_pending(self):
+        """At a prompt, return (held-back lines, held-back start of a line).
+
+        The start of a line belongs to the prompt. Prompts can't contain
+        newlines, so held-back whole lines are returned separately.
+        """
+        lines = "".join(t + e for t, e in self.held)
+        start = self.pending.replace("\r", "")
+        self.held = []
+        self.pending = ""
+        return lines, start
+
+    def feed(self, chunk):
+        out = []
+        chunk, self.pending = self.pending + chunk, ""
+        parts = chunk.split("\n")
+        for i, part in enumerate(parts):
+            last = i == len(parts) - 1
+            if last and not part:
+                break
+            if self.mid_line:
+                # The rest of a line whose start was already passed on.
+                text = self.code.color(part) if self.mid_line_expr else part
+                out.append(text if last else text + "\n")
+                self.mid_line = last
+                if not last:
+                    self.after_blank = False
+                continue
+            if last:
+                out.append(self.partial(part))
+            else:
+                text, cr = (part[:-1], "\r") if part.endswith("\r") else (part, "")
+                while text.endswith("\r"):
+                    text, cr = text[:-1], cr + "\r"
+                out.extend(self.line(text, cr + "\n"))
+        return "".join(out)
+
+    def flush_held(self, as_expr):
+        held, self.held = self.held, []
+        if as_expr:
+            return [self.code.color(t) + e for t, e in held]
+        return [t + e for t, e in held]
+
+    def label(self, text, m):
+        return (paint(m.group().rstrip(" "), self.theme["out"])
+                + m.group()[len(m.group().rstrip(" ")):]
+                + self.code.color(text[m.end():]))
+
+    def line(self, text, ending):
+        """Process one complete line; return the text to pass on."""
+        if self.in_out:
+            return [self.code.color(text) + ending]
+        m = OUT_LABEL_RE.match(text)
+        if m:
+            self.in_out = True
+            return self.flush_held(True) + [self.label(text, m) + ending]
+        m = MESSAGE_RE.match(text)
+        if m:
+            self.after_blank = False
+            return (self.flush_held(False)
+                    + [paint(m.group(), self.theme["message"])
+                       + text[m.end():] + ending])
+        if not text.strip():
+            self.after_blank = True
+            return self.flush_held(False) + [text + ending]
+        if (self.after_blank and text[:1].isspace()
+                and len(self.held) < self.MAX_HELD):
+            self.held.append((text, ending))
+            return []
+        self.after_blank = False
+        return self.flush_held(False) + [text + ending]
+
+    def partial(self, text):
+        """Process the start of a line that has no newline yet."""
+        if self.in_out:
+            if PROMPT_RE.match(text):
+                self.in_out = False
+                return self.pass_on(text, False)
+            if PROMPT_START_RE.match(text):
+                self.pending = text
+                return ""
+            return self.pass_on(self.code.color(text), True)
+        m = OUT_LABEL_RE.match(text)
+        if m:
+            self.in_out = True
+            return "".join(self.flush_held(True)) + self.pass_on(
+                self.label(text, m), True)
+        if self.after_blank and (LABEL_START_RE.match(text)
+                                 or text[:1].isspace()):
+            self.pending = text
+            return ""
+        m = MESSAGE_RE.match(text)
+        if m:
+            text = paint(m.group(), self.theme["message"]) + text[m.end():]
+        return "".join(self.flush_held(False)) + self.pass_on(text, False)
+
+    def pass_on(self, text, as_expr):
+        self.mid_line = True
+        self.mid_line_expr = as_expr
+        return text
+
+
+def load_builtins(data_dir):
+    words = read_words(os.path.join(data_dir, "symbols.txt"))
+    names = set(words)
+    names.update("System`" + w for w in words if "`" not in w)
+    return names
+
+
 def fzf_history(fzf, line, history):
     """Let the user pick a history entry with fzf. Return it, or None."""
     entries = []
@@ -278,6 +532,53 @@ def main():
 
     f.completion_handler = on_complete
     f.hotkey_handler = on_hotkey
+
+    if os.environ.get("MMATH_COLOR") == "1":
+        theme = parse_theme(os.environ.get("MMATH_COLORS"),
+                            os.environ.get("MMATH_PROMPT_COLOR", "Cyan"))
+        code = CodeColorer(load_builtins(data_dir), theme)
+        output = OutputColorer(code, theme)
+        sent = [False]  # was input sent since the last echo?
+
+        def on_input(text):
+            sent[0] = True
+            return text
+
+        def on_echo(text):
+            # The first line of output after input is the input, echoed.
+            if not sent[0]:
+                return text  # e.g. the banner at startup
+            sent[0] = False
+            output.reset()
+            try:
+                return code.color(text)
+            except Exception as e:
+                f.warn("mmath_filter: coloring failed: %r" % (e,))
+                return text
+
+        def on_output(text):
+            try:
+                return output.feed(text)
+            except Exception as e:
+                f.warn("mmath_filter: coloring failed: %r" % (e,))
+                output.reset()
+                return text
+
+        def on_prompt(text):
+            try:
+                lines, start = output.take_pending()
+                if lines:
+                    f.send_output_oob(lines)
+                return start + text
+            except Exception as e:
+                f.warn("mmath_filter: coloring failed: %r" % (e,))
+                return text
+
+        f.input_handler = on_input
+        f.echo_handler = on_echo
+        f.output_handler = on_output
+        f.prompt_handler = on_prompt
+
     f.tweak_readline_oob("rl_completer_word_break_characters", BREAK_CHARS)
     f.tweak_readline_oob("rl_completer_quote_characters", QUOTE_CHARS)
     f.run()
