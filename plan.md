@@ -5,6 +5,54 @@ Written 2026-12-08 after reviewing the repo (`mmath`, `README.md`,
 Mathematica 15.0.1, Python 3.13 with prompt_toolkit 3.0.41, Pygments 2.18 and
 pexpect 4.9, and fzf.
 
+## Status and how to resume (read this first)
+
+Updated 2026-12-08. This file is the source of truth for decisions and progress.
+A new session should read it, then carry on from the first unchecked phase.
+
+**Scope agreed with the user:** do Phases 1, 2 and 3, then stop. Phase 4 (the
+prompt_toolkit front end) is **deferred**; don't start it.
+
+**Working rules (from the user):**
+
+- Follow `~/.claude/CLAUDE.md`: one branch per phase, small commits with clear
+  messages, then a `--no-ff` merge into `main`. **Write a good merge commit
+  message for each phase**: what changed for the user, what was fixed, and any
+  behavior changes. Tag each phase's merge with an annotated tag (`v0.1.0`,
+  `v0.2.0`, `v0.3.0`).
+- **Keep everything local.** Don't push branches or tags to GitHub, and don't
+  create GitHub releases.
+- When a decision isn't covered here, pick the sensible default, note it in
+  this file, and keep going. Ask only when it's genuinely the user's call.
+- The user dictates with speech-to-text, so some words in requests come out
+  garbled ("FCF" = fzf, "RL wrap" = rlwrap, "twiddle" = `~`).
+
+**Pre-approved actions outside the repo** (the user granted these on
+2026-12-08):
+
+- End of Phase 1: run `install.sh` on this machine (installs to
+  `~/.local/bin/mmath` and `~/.local/share/mmath/`), then **delete the old
+  `~/bin/mmath`**.
+- Phase 2: **back up `~/.inputrc`** (e.g. to `~/.inputrc.bak-mmath`), then
+  remove its old rlwrap-hotkey lines: `"\C-g": rlwrap-hotkey` and the
+  commented `#"\C-f": rlwrap-hotkey`, plus the comment lines that only explain
+  them. Leave everything else (UTF-8 settings, LaTeX macros) untouched.
+- Re-run `install.sh` at the end of Phases 2 and 3.
+- Running the local kernel (`/usr/local/bin/math -noprompt -run '…; Exit[]'`)
+  for tests and word-list generation.
+
+Leave `~/.Wolfram/mma_words` alone; it is only a fallback.
+
+**Progress:**
+
+- [x] Review and plan (merged to `main`)
+- [ ] Phase 1: cleanup release (`v0.1.0`), branch `cleanup`
+- [ ] Phase 2: completion, flags, Python filter (`v0.2.0`), branch `completion`
+- [ ] Phase 3: color within rlwrap (`v0.3.0`), branch `color`
+- [ ] (deferred) Phase 4: prompt_toolkit front end
+
+Update this checklist, and the boxes in each phase section, as work lands.
+
 ## Summary
 
 1. **Fix real bugs in the script first.** `mmath --help` runs commands. `-run`
@@ -56,7 +104,22 @@ small commits, a `--no-ff` merge to main, and a tagged release after each phase
 - **Write the filter in Python**, not Perl (Phase 2).
 - **Rename the flags by feature**, and keep the old ones as aliases for one
   release (Phase 2).
-- **Generate the word lists from the user's own kernel** (Phase 2).
+- **Generate the word lists from the user's own kernel** (Phase 2). They
+  replace the repo's `mma_words`. A generated copy is committed as a fallback.
+- **Ctrl-R opens fzf history search** (Phase 2). This replaces readline's
+  built-in backward search on that key. The binding is only added when `fzf`
+  is found, so without fzf Ctrl-R stays the built-in search; `--no-fzf` does
+  the same. Ctrl-G keeps its normal job as readline's cancel key.
+- **Key bindings come from a bundled `mmath.inputrc`** that mmath points
+  `INPUTRC` at. It `$include`s `~/.inputrc` (or `/etc/inputrc` if that is
+  missing), then adds mmath's own bindings. No user setup is needed (Phase 2).
+- **Completion of names defined in the session uses a kernel hook** (Phase 2;
+  see 3.4). It is on by default and turned off with
+  `--no-session-completion`.
+- **Phase 4 is deferred.** The question of how to package it (`mmath --ui=pt`
+  or a separate `mmath-pt`) is deferred with it.
+- **Defaults chosen without asking:** releases tagged `v0.1.0` / `v0.2.0` /
+  `v0.3.0`; the MIT copyright holder is the name in `git config user.name`.
 
 ---
 
@@ -210,7 +273,7 @@ Branch `cleanup`; then merge and tag `v0.1.0`.
    `math` is probably already on your PATH as Wolfram's kernel; this is a
    different program that runs it, hence `mmath`.
 2. **Quick start**: dependencies (`rlwrap`, optional `fzf`), `./install.sh`, `mmath`.
-3. **Using it**: a table of keys (TAB, Up/Down, C-r, C-g for fzf, C-^ for the
+3. **Using it**: a table of keys (TAB, Up/Down, Ctrl-R for fzf search, C-^ for the
    editor if enabled). What TAB completes in which context. Where history lives.
 4. **Options**: the feature-named flags (section 3).
 5. **Configuration**: environment variables (`MMATH_KERNEL`, …), the
@@ -246,15 +309,18 @@ filter, which has its own filter-directory bug before 0.48:
 - **Completion handler**: context-aware (3.2).
 - **Echo handler**: recolor the line after Enter (Phase 3, section 4).
 
-Which key opens fzf is still open (see open question 1). Where to put the
-binding: today `~/.inputrc` binds `"\C-g": rlwrap-hotkey` globally, for every
-readline program, and C-g normally means readline's *abort*. Two options:
+Key binding (decided): **Ctrl-R → fzf**, bound with `"\C-r": rlwrap-hotkey`
+in a bundled `mmath.inputrc`. mmath sets `INPUTRC` to that file only when fzf
+is found. The file `$include`s `~/.inputrc` (or `/etc/inputrc` if that is
+missing) and then adds mmath's bindings. The filter's hotkey handler runs fzf
+for `\C-r` and returns other keys unchanged. Today `~/.inputrc` binds
+`"\C-g": rlwrap-hotkey` globally; remove that line in this phase (approved,
+see the top of this file).
 
-- Put the binding inside `$if mmath … $endif`, which requires running rlwrap
-  with `-C mmath`.
-- Or have mmath set `INPUTRC` to a bundled `mmath.inputrc`, which `$include`s
-  `~/.inputrc` (or `/etc/inputrc` if that is missing) and then adds our
-  bindings. That needs no user setup at all.
+Readline defaults, checked with `INPUTRC=/dev/null bash --norc -ic 'bind -p'`:
+`\C-g` abort, `\C-r` reverse-search-history, `\C-s` forward-search-history
+(usually eaten by terminal flow control), `\er` revert-line, `\es` unbound,
+`\C-o` operate-and-get-next (rlwrap uses C-o as accept-line-and-forget).
 
 ### 3.2 Context-aware completion: tested and works
 
@@ -291,10 +357,32 @@ Then:
       `Plot[f, {x,0,1}, Plot<TAB>` offers `PlotRange`, `PlotStyle`, … first. The
       filter finds the innermost open `head[`.
 
-### 3.4 User-defined symbols: a spike
+### 3.4 User-defined symbols (decided: kernel hook, option 2)
 
-The goal is for `myFun<TAB>` to complete names defined in the session. Options,
-cheapest first:
+The goal is for `myFun<TAB>` to complete names defined in the session.
+
+**Decision:** use option 2, on by default, off with `--no-session-completion`.
+If testing shows real problems, fall back to option 1 and write down why.
+Design:
+- The hook writes the names to a per-session temp file (e.g. under
+  `${XDG_RUNTIME_DIR:-/tmp}/mmath-$$/`), which mmath removes on exit.
+- The hook only rewrites the file when the names changed.
+- The filter only reads that file at TAB time; it never waits on the kernel.
+
+Measured in Mathematica 15.0.1:
+- Setting `$Post` costs nothing measurable at startup.
+- With 5011 Global` names, `Names["Global`*"]` takes ~9.5 ms, and writing the
+  file with `WriteString` takes ~15 ms (`Export[..., "Lines"]` takes ~30 ms).
+- A typical session costs well under 1 ms per input.
+
+Things to verify while building it:
+- Whether `$Post` runs for `;`-terminated input.
+- How to install the hook without clobbering the user's own `-run`: does the
+  kernel accept several `-run` options? Otherwise prepend to the user's `-run`
+  command, or use `-initfile`, checking whether that skips `init.m`.
+- Chaining with a `$Post` the user already has.
+
+Options considered, cheapest first:
 
 1. The filter learns names from input lines that look like definitions
    (`name =`, `name[...] :=`). Pure heuristic; no kernel involvement.
@@ -318,6 +406,7 @@ cheapest first:
 | `--no-z` | `--no-fzf` | Or `--no-history-search` |
 | `-p`, `--prompt-color` | unchanged; also accept `--prompt-colour` | |
 | — | `--kernel PATH`, `--history-file FILE` | |
+| — | `--no-session-completion` | Turns off the kernel hook in 3.4 |
 | — | `--dry-run`, `--version` | (from Phase 1) |
 | — | `--rlwrap-opts 'OPTS'` | Escape hatch for passing raw rlwrap options |
 | — | `--` | Everything after it goes to the kernel unchanged |
@@ -335,16 +424,19 @@ mmath — interactive terminal for the Mathematica kernel
 
 Usage: mmath [options] [kernel options] [-- kernel args]
 
-Line editing and history work as in bash (Up/Down, Ctrl-R). TAB completes
-Mathematica names, \[named characters], and file names inside "strings".
-Ctrl-G opens a fuzzy (fzf) search of your history.
+Line editing and history work as in bash (Up/Down). TAB completes
+Mathematica names, \[named characters], names you define, and file names
+inside "strings". Ctrl-R searches your history with fzf (or with readline's
+own search if fzf isn't installed).
 
 Options:
   -p, --prompt-color COLOR   Color of the In[n]:= prompt (default: Cyan).
                              Capitalized = bold; or an ANSI spec like '1;31'.
       --no-symbol-completion Don't complete Mathematica names.
       --no-file-completion   Don't complete file names inside strings.
-      --no-fzf               Don't bind Ctrl-G to fzf history search.
+      --no-fzf               Keep readline's own Ctrl-R search instead of fzf.
+      --no-session-completion
+                             Don't complete names defined in this session.
       --kernel PATH          Kernel to run (default: $MMATH_KERNEL, else math).
       --history-file FILE    (default: ~/.mmath_history)
       --dry-run              Print the command mmath would run, and exit.
@@ -412,6 +504,9 @@ rlwrap and the Python filter from Phase 2.
 ---
 
 ## 5. Phase 4: Highlighting while you type (leaves rlwrap)
+
+**Deferred (2026-12-08): don't start this phase without the user's go-ahead.**
+It is kept here as research.
 
 Branch `pt-frontend`. Start with spikes; release only once it handles the
 everyday cases.
@@ -491,18 +586,39 @@ Prior art:
 
 ## 6. Open questions
 
-Decided items are listed under "Decisions so far" at the top.
+None for Phases 1–3. Everything asked so far is recorded under "Decisions so
+far" and in the status section at the top.
 
-1. **Which key opens fzf history search?** Ctrl-R stays readline's backward
-   search in every option below. The choice is which key gets fzf. Candidates:
-   Ctrl-G (today; loses readline's "cancel" key), Alt-S (unused by readline),
-   or no fzf key at all.
-2. **Front end packaging (Phase 4, can wait)**: one command with a switch
-   (`mmath --ui=pt`) or a second command (`mmath-pt`)?
-3. **GitHub**: should branches and tags be pushed to `origin`, and should each
-   release also become a GitHub release?
-4. **Old `~/bin/mmath`**: once `install.sh` puts the new one in `~/.local/bin`
-   (earlier on PATH), delete the stale copy in `~/bin`?
+## 7. Implementation notes (things learned while testing)
+
+- **Testing rlwrap without a person at the keyboard:** drive it with `pexpect`
+  (installed) and the wrapped command
+  `sh -c 'while printf "In> "; read l; do echo "got:$l"; done'`. rlwrap needs
+  a command that prints a prompt. Send `\t` and read `child.before`. The
+  experiment scripts from the review are in the scratchpad, which may be gone.
+- **TAB only completes if a word list is given** (`-f FILE`); a filter alone is
+  not enough (rlwrap 0.46+).
+- **rlwrap 0.47.1 can't run a filter by absolute path.** Use
+  `RLWRAP_FILTERDIR=<dir> rlwrap -z <name>`. The filter then has to find
+  `rlwrapfilter.py` itself: search `/usr/share/rlwrap/filters`, Homebrew's
+  `$(brew --prefix)/share/rlwrap/filters` and `/usr/local/share/rlwrap/filters`.
+- **The echo handler's return value replaces the submitted line on screen**
+  (tested), so recoloring after Enter works.
+- **Context detection tested:** counting unclosed `"` in the line before the
+  cursor correctly switched between file and symbol candidates.
+- **Running the kernel from scripts:** `/usr/local/bin/math -noprompt -run
+  'expr; Exit[]'` works without a terminal. It was used to export
+  `Names["System`*"]` (7934 names in 15.0.1).
+- **Named characters source:**
+  `/usr/local/Wolfram/Wolfram/15.0/SystemFiles/FrontEnd/TextResources/UnicodeCharacters.tr`
+  (1165 `\[...]` entries). Find it relative to `$InstallationDirectory` rather
+  than hard-coding the version.
+- **ShellCheck isn't installed.** Options: ask the user to run
+  `! sudo dnf install ShellCheck`, or use `pip install shellcheck-py` in a
+  throwaway venv in the scratchpad. If neither works, skip it and say so.
+- **Pygments 2.18's `MathematicaLexer`** doesn't tell builtins apart and
+  mis-lexes `$Name` and `*^`. Phase 3 should subclass it (see 5.1, "Prior
+  art").
 
 ## Sources
 
