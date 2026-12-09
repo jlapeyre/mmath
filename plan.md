@@ -48,8 +48,11 @@ Leave `~/.Wolfram/mma_words` alone; it is only a fallback.
 - [x] Review and plan (merged to `main`)
 - [x] Phase 1: cleanup release (`v0.1.0`), branch `cleanup`. Installed with
       `install.sh`; old `~/bin/mmath` deleted.
-- [x] Phase 2: completion, flags, Python filter (`v0.2.0`), branch `completion`
-- [ ] Phase 3: color within rlwrap (`v0.3.0`), branch `color`
+- [x] Phase 2: completion, flags, Python filter (`v0.2.0`), branch `completion`.
+      Installed; `~/.inputrc` cleaned up.
+- [x] Phase 3: color within rlwrap (`v0.3.0`), branch `color`. Installed.
+- **Phases 1–3 are done (2026-12-08).** Nothing is pushed: branches and the
+  tags `v0.1.0`–`v0.3.0` are local only.
 - [ ] (deferred) Phase 4: prompt_toolkit front end
 
 Update this checklist, and the boxes in each phase section, as work lands.
@@ -559,11 +562,11 @@ rlwrap and the Python filter from Phase 2.
 
 ### 4.2 Output coloring: tasks
 
-- [ ] Color `Out[n]=` (and `Out[n]//Form=`) to match the prompt, so outputs are
+- [x] Color `Out[n]=` (and `Out[n]//Form=`) to match the prompt, so outputs are
       easy to find when scrolling back.
-- [ ] Color messages (`Power::infy: …`) and the `General::stop` line in a
+- [x] Color messages (`Power::infy: …`) and the `General::stop` line in a
       warning color.
-- [ ] Color the output expression itself: numbers, operators, brackets,
+- [x] Color the output expression itself: numbers, operators, brackets,
       built-in names (from `symbols.txt`). Inserting ANSI codes doesn't move
       any characters, so 2D layout (exponents on the line above, fractions)
       stays intact. Limits:
@@ -572,15 +575,59 @@ rlwrap and the Python filter from Phase 2.
       - Tokens split across 2D lines may get odd colors.
       - Users who want exact coloring can set `$PrePrint = InputForm`, which
         prints one line per output.
-- [ ] Buffer output to whole lines before coloring (output arrives in chunks).
+- [x] Buffer output to whole lines before coloring (output arrives in chunks).
       Don't wait for the next prompt, so long `Print` loops still stream.
-- [ ] Recolor the input line after Enter (echo handler), with the same colorer.
-- [ ] Use Pygments when it's installed. Otherwise fall back to a small regex
-      colorer.
-- [ ] Add `--color=auto|always|never` and respect the `NO_COLOR` environment
+- [x] Recolor the input line after Enter (echo handler), with the same colorer.
+- [x] ~~Use Pygments when it's installed. Otherwise fall back to a small regex
+      colorer.~~ Changed: one small built-in tokenizer only (see the notes
+      below).
+- [x] Add `--color=auto|always|never` and respect the `NO_COLOR` environment
       variable.
-- [ ] Optional: `-m -M .wl`, so Ctrl-^ edits long input in `$EDITOR` with
-      syntax highlighting.
+- [x] Optional: `-m -M .wl`, so Ctrl-^ edits long input in `$EDITOR` with
+      syntax highlighting. Documented as `--rlwrap-opts '-m -M .wl'`, not on
+      by default (see the notes below).
+
+---
+
+### Phase 3 notes (done 2026-12-08)
+
+Decisions made along the way (sensible defaults, not asked):
+
+- **No Pygments.** The plan said to use Pygments when installed, with a
+  regex colorer as fallback. Only the small built-in tokenizer is used:
+  Pygments' `MathematicaLexer` would need the same fixes anyway (builtins
+  from `symbols.txt`, `$Name`, `*^`), two colorers would color differently
+  depending on what happens to be installed, and the tokenizer is enough
+  for one line of input or output at a time. Users can change colors with
+  `MMATH_COLORS` (`kind=SGR` items, as in `LS_COLORS`).
+- **Which output is colored:** only `Out[n]=` blocks (as expressions) and
+  message names. `Print` output is left alone, so prose isn't colored as
+  code. Because 2D lines come *above* the label, lines that start with a
+  space after a blank line are held back until it's clear whether a label
+  follows. The start of a line that could still become a label is held
+  until the rest arrives; anything still held at a prompt is prepended to
+  the prompt (prompts can't contain newlines, so held whole lines go out
+  out-of-band instead). Output without a newline (`WriteString` progress)
+  still streams. A test splits every sample at every position and checks
+  that the visible text never changes.
+- **Palette:** the 16 basic ANSI colors, so terminal themes apply: names
+  blue, numbers magenta, strings green, comments gray, patterns and slots
+  cyan, message names bold red, `Out[n]=` in the prompt's color, operators
+  plain.
+- **`--color`:** `auto` (default) colors when stdout is a terminal, `TERM`
+  isn't `dumb` and `NO_COLOR` is unset; `--color` alone means `always`.
+  With color off the prompt is plain too, unless `-p` was given.
+- **`-m -M .wl` not on by default:** `-m` makes ` \ ` in typed input mean a
+  newline, and the kernel reads the edited text line by line (an expression
+  continues only while incomplete; checked), so it's better as an opt-in
+  through `--rlwrap-opts`.
+- **Checked on screen:** pexpect plus the `pyte` terminal emulator (in a
+  scratch venv) showed the recolored input line replacing the typed one,
+  colored `Out[n]=` blocks including 2D lines above the label, red message
+  names, plain `Print` output, and no color at all with `--color=never`.
+  `Input["Name? "]` prompts and streamed `WriteString` output still work.
+- **Tests:** `test/test_filter.py` 55 tests; `test/args.sh` 105 checks
+  (bash 5.2 and 3.2.57).
 
 ---
 

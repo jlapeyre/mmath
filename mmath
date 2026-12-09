@@ -3,17 +3,19 @@
 # mmath: an interactive terminal for the Mathematica kernel.
 #
 # Runs the kernel (math) under rlwrap, with mmath's own rlwrap filter for
-# context-aware completion and fzf history search. Run `mmath --help` for
-# usage, and see README.md.
+# context-aware completion, fzf history search and color. Run `mmath --help`
+# for usage, and see README.md.
 #
 # This script must keep working with bash 3.2 (macOS's /bin/bash): no
 # associative arrays, no ${var,,}, no `mapfile`.
 #
 # SPDX-License-Identifier: MIT
 
-VERSION=0.2.0
+VERSION=0.3.0
 
 PROMPT_COLOR=Cyan
+PROMPT_COLOR_SET=0
+COLOR_MODE=auto
 COMPLETE_SYMBOLS=1
 COMPLETE_FILES=1
 COMPLETE_SESSION=1
@@ -44,11 +46,15 @@ Usage: mmath [options] [kernel options] [-- kernel args]
 Line editing and history work as in bash (Up/Down). TAB completes
 Mathematica names, \[named characters], names you define, and file names
 inside "strings". Ctrl-R searches your history with fzf (or with readline's
-own search if fzf isn't installed).
+own search if fzf isn't installed). Output and your input (once you press
+Enter) are colored.
 
 Options:
   -p, --prompt-color COLOR   Color of the In[n]:= prompt (default: Cyan).
                              Capitalized = bold; or an ANSI spec like '1;31'.
+      --color[=WHEN]         Color output and input: auto (the default: if
+                             output is a terminal and NO_COLOR isn't set),
+                             always, or never.
       --no-symbol-completion Don't complete Mathematica names.
       --no-file-completion   Don't complete file names inside strings.
       --no-session-completion
@@ -68,6 +74,8 @@ Kernel options are passed through unchanged, e.g. -initfile FILE, -noinit,
 Environment:
   MMATH_KERNEL     Kernel to run, if --kernel isn't given.
   MMATH_DATA_DIR   Directory holding mmath's data (symbols.txt, ...).
+  MMATH_COLORS     Colors, e.g. 'builtin=1;34:number=35' (see README).
+  NO_COLOR         If set and not empty, don't color (as --color=never).
 
 Examples:
   mmath -run 'Print["Hello, world!"]'
@@ -229,9 +237,17 @@ while [ $# -gt 0 ]; do
             needs_value "$1" $#
             shift
             PROMPT_COLOR=$1
+            PROMPT_COLOR_SET=1
             ;;
         --prompt-color=*|--prompt-colour=*)
             PROMPT_COLOR=${1#*=}
+            PROMPT_COLOR_SET=1
+            ;;
+        --color|--colour)
+            COLOR_MODE=always
+            ;;
+        --color=*|--colour=*)
+            COLOR_MODE=${1#*=}
             ;;
         --kernel)
             needs_value "$1" $#
@@ -307,6 +323,19 @@ fi
 
 [ -n "$KERNEL" ] || KERNEL=${MMATH_KERNEL:-}
 KERNEL_PATH=$(find_kernel) || exit 1
+
+case $COLOR_MODE in
+    always) USE_COLOR=1 ;;
+    never) USE_COLOR=0 ;;
+    auto)
+        if [ -n "${NO_COLOR:-}" ] || [ ! -t 1 ] || [ "${TERM:-dumb}" = dumb ]; then
+            USE_COLOR=0
+        else
+            USE_COLOR=1
+        fi
+        ;;
+    *) die "--color must be auto, always or never, not '$COLOR_MODE'" ;;
+esac
 
 # Batch and info options: run the kernel directly.
 BATCH=0
@@ -402,7 +431,9 @@ if [ "$FILTER" = 1 ]; then
           "MMATH_RLWRAP_FILTERDIR=$RLWRAP_PY_DIR"
           "MMATH_DATA_DIR=$DATA_DIR"
           "MMATH_COMPLETE=${complete#,}"
-          "MMATH_FZF=$FZF")
+          "MMATH_FZF=$FZF"
+          "MMATH_COLOR=$USE_COLOR"
+          "MMATH_PROMPT_COLOR=$PROMPT_COLOR")
 fi
 if [ "$COMPLETE_SESSION" = 1 ]; then
     ENV+=("MMATH_SESSION_DIR=$SESSION_DIR")
@@ -416,7 +447,10 @@ if [ -n "$WORD_FILE" ] &&
      [ "$COMPLETE_SESSION" = 1 ]; }; then
     RL+=(-f "$WORD_FILE")
 fi
-RL+=("-p$PROMPT_COLOR")
+# Without color, the prompt is plain too, unless a color was asked for.
+if [ "$USE_COLOR" = 1 ] || [ "$PROMPT_COLOR_SET" = 1 ]; then
+    RL+=("-p$PROMPT_COLOR")
+fi
 # Don't add a space after a completed word.
 RL+=(--extra-char-after-completion=)
 RL+=("${EXTRA_RLWRAP_OPTS[@]}")

@@ -236,7 +236,8 @@ check "runs rlwrap under env" [ "${GOT[0]}" = env ]
 check "kernel found on PATH" [ "$KERNEL_SEEN" = "$fake" ]
 check "readline name is mmath" [ "$(rl_value -C)" = mmath ]
 check "history file" [ "$(rl_value -H)" = "$HOME/.mmath_history" ]
-check "default prompt color" has_rl -pCyan
+check_not "stdout not a terminal: no color" has_rl -pCyan
+check "stdout not a terminal: filter told no color" [ "$(env_value MMATH_COLOR)" = 0 ]
 check_not "no -c" has_rl -c
 check_not "no -r" has_rl -r
 check "filter" [ "$(rl_value -z)" = mmath_filter ]
@@ -268,6 +269,34 @@ run --prompt-color=green
 check "--prompt-color=COLOR" has_rl -pgreen
 run --prompt-colour blue
 check "--prompt-colour" has_rl -pblue
+run --color=always -p yellow
+check "-p with color on" has_rl -pyellow
+
+# --- Color --------------------------------------------------------------------
+
+run --color=always
+check "--color=always: prompt color" has_rl -pCyan
+check "--color=always: filter colors" [ "$(env_value MMATH_COLOR)" = 1 ]
+check "prompt color for the filter" [ "$(env_value MMATH_PROMPT_COLOR)" = Cyan ]
+run --color
+check "--color means always" [ "$(env_value MMATH_COLOR)" = 1 ]
+run --colour=always
+check "--colour" [ "$(env_value MMATH_COLOR)" = 1 ]
+run --color=never
+check "--color=never" [ "$(env_value MMATH_COLOR)" = 0 ]
+check_not "--color=never: plain prompt" has_rl -pCyan
+run --color=never -p red
+check "--color=never -p red: prompt colored as asked" has_rl -pred
+check "--color=never -p red: no other color" [ "$(env_value MMATH_COLOR)" = 0 ]
+NO_COLOR=1 run --color=auto
+check "NO_COLOR" [ "$(env_value MMATH_COLOR)" = 0 ]
+NO_COLOR=1 run --color=always
+check "--color=always beats NO_COLOR" [ "$(env_value MMATH_COLOR)" = 1 ]
+run --color=sometimes
+check "--color=bad fails" [ "$STATUS" != 0 ]
+run --color=always -p yellow
+check "-p sets the filter's prompt color" \
+    [ "$(env_value MMATH_PROMPT_COLOR)" = yellow ]
 
 run --history-file /x/hist
 check "--history-file" [ "$(rl_value -H)" = /x/hist ]
