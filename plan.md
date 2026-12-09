@@ -51,8 +51,9 @@ Leave `~/.Wolfram/mma_words` alone; it is only a fallback.
 - [x] Phase 2: completion, flags, Python filter (`v0.2.0`), branch `completion`.
       Installed; `~/.inputrc` cleaned up.
 - [x] Phase 3: color within rlwrap (`v0.3.0`), branch `color`. Installed.
-- **Phases 1–3 are done (2026-12-08).** Nothing is pushed: branches and the
-  tags `v0.1.0`–`v0.3.0` are local only.
+- **Phases 1–3 are done (2026-12-08).** At the user's request, `main` and
+  the tags `v0.1.0`–`v0.3.0` were then pushed to GitHub, and the merged
+  branches deleted.
 - [ ] (deferred) Phase 4: prompt_toolkit front end
 
 Update this checklist, and the boxes in each phase section, as work lands.
