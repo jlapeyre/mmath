@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""mmath's rlwrap filter: context-aware TAB completion and fzf history search.
+
+mmath runs it as `RLWRAP_FILTERDIR=<this dir> rlwrap -z mmath_filter ...`
+(rlwrap 0.47 can't run a filter given by absolute path). It is configured
+through environment variables that mmath sets:
+
+  MMATH_RLWRAP_FILTERDIR  directory holding rlwrap's rlwrapfilter.py
+  MMATH_DATA_DIR          directory holding symbols.txt and named_chars.txt
+  MMATH_SESSION_DIR       per-session directory; the kernel writes the names
+                          defined in the session to its file `names`
+  MMATH_COMPLETE          what TAB completes: a comma-separated subset of
+                          symbols,files,session
+  MMATH_FZF               fzf command for Ctrl-R, or empty for none
+
+What TAB completes depends on the text before the cursor:
+
+  inside a comment (* ...      nothing
+  inside a string "...         file names (relative to the kernel's directory)
+  right after \\[               named characters: \\[Alph -> \\[Alpha]
+  anything else                Mathematica names, names defined in the
+                               session, and context names such as Developer`
+
+Uses only the Python standard library. A filter that raises an exception
+would end the whole rlwrap session, so every handler catches its errors.
+"""
+
+import os
+import subprocess
+import sys
+
+# Characters that end a word for completion: everything except letters,
+# digits, $ and ` (the characters of Wolfram Language names).
+BREAK_CHARS = " \t\n\"\\'@><=;|&{([,+-*/^.!?~%#:_}])"
+
+# Readline treats text after an unclosed " as one word, so a whole file
+# name (with /, . or -) inside a string is completed at once.
+QUOTE_CHARS = '"'
+
+CTRL_R = "\x12"
+
+
+def scan(text):
+    """Return 'code', 'string' or 'comment': the state at the end of text."""
+    i, n = 0, len(text)
+    in_string = False
+    depth = 0  # comments nest
+    while i < n:
+        c = text[i]
+        if in_string:
+            if c == "\\":
+                i += 2
+                continue
+            if c == '"':
+                in_string = False
+        elif depth:
+            if text.startswith("(*", i):
+                depth += 1
+                i += 2
+                continue
+            if text.startswith("*)", i):
+                depth -= 1
+                i += 2
+                continue
+        elif c == '"':
+            in_string = True
+        elif text.startswith("(*", i):
+            depth = 1
+            i += 2
+            continue
+        i += 1
+    if in_string:
+        return "string"
+    return "comment" if depth else "code"
+
+
+def text_before_cursor(line, prefix):
+    """Guess the text before the cursor.
+
+    rlwrap passes the whole line and the word being completed, but not the
+    cursor position. The cursor is nearly always at the end of the line;
+    otherwise assume it is after the last occurrence of the word.
+    """
+    if line.endswith(prefix):
+        return line
+    i = line.rfind(prefix)
+    return line[: i + len(prefix)] if i >= 0 else line
+
+
+def read_words(path):
+    """Read a word list: one name per line; # starts a comment line."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return [w for w in (line.strip() for line in f)
+                    if w and not w.startswith("#")]
+    except OSError:
+        return []
+
+
+class SessionNames:
+    """Names the kernel wrote to the session file, re-read when it changes."""
+
+    def __init__(self, path):
+        self.path = path
+        self.stamp = None
+        self.names = []
+
+    def get(self):
+        if not self.path:
+            return []
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return self.names
+        stamp = (st.st_mtime_ns, st.st_size)
+        if stamp != self.stamp:
+            self.names = read_words(self.path)
+            self.stamp = stamp
+        return self.names
+
+
+def complete_files(text, cwd):
+    """File names that complete text, a path typed inside a string."""
+    if text.startswith("~") and "/" not in text:
+        home = os.path.expanduser(text)
+        return [text + "/"] if home != text and os.path.isdir(home) else []
+    path = os.path.expanduser(text)
+    dirpart, base = os.path.split(path)
+    typed_dir = text[: len(text) - len(base)]
+    listdir = os.path.join(cwd, dirpart) if dirpart else cwd
+    try:
+        entries = os.listdir(listdir)
+    except OSError:
+        return []
+    out = []
+    for e in entries:
+        if not e.startswith(base):
+            continue
+        if e.startswith(".") and not base.startswith("."):
+            continue
+        name = typed_dir + e.replace("\\", "\\\\").replace('"', '\\"')
+        if os.path.isdir(os.path.join(listdir, e)):
+            name += "/"
+        out.append(name)
+    return sorted(out)
+
+
+class Completer:
+    def __init__(self, data_dir, session_file, what, cwd_func=os.getcwd):
+        self.data_dir = data_dir
+        self.what = what
+        self.cwd = cwd_func
+        self.session = SessionNames(session_file if "session" in what else None)
+        self._symbols = None
+        self._named_chars = None
+
+    def _load(self):
+        if self._symbols is None:
+            words = read_words(os.path.join(self.data_dir, "symbols.txt"))
+            self._symbols = [w for w in words if "`" not in w]
+            self._qualified = [w for w in words if "`" in w]
+            self._named_chars = read_words(
+                os.path.join(self.data_dir, "named_chars.txt"))
+
+    def complete(self, line, prefix):
+        before = text_before_cursor(line, prefix)
+        state = scan(before)
+        if state == "comment":
+            return []
+        if state == "string":
+            if "files" not in self.what:
+                return []
+            return complete_files(prefix, self.cwd())
+        head = before[: len(before) - len(prefix)]
+        if head.endswith("\\["):
+            return self.named_chars(prefix)
+        if not prefix:
+            return []
+        return self.names(prefix)
+
+    def named_chars(self, prefix):
+        if "symbols" not in self.what:
+            return []
+        self._load()
+        names = sorted(n for n in self._named_chars if n.startswith(prefix))
+        if len(names) == 1:
+            return [names[0] + "]"]
+        return names
+
+    def names(self, prefix):
+        cands = set()
+        session = self.session.get()
+        if "symbols" in self.what:
+            self._load()
+            if "`" in prefix:
+                pool = self._qualified + ["System`" + s for s in self._symbols]
+            else:
+                pool = self._symbols + sorted(
+                    {q[: q.index("`") + 1] for q in self._qualified}
+                    | {"System`"})
+            cands.update(w for w in pool if w.startswith(prefix))
+        if "`" in prefix:
+            pool = ["Global`" + s for s in session if "`" not in s]
+            pool += [s for s in session if "`" in s]
+        else:
+            pool = session + (["Global`"] if session else [])
+        cands.update(w for w in pool if w.startswith(prefix))
+        return sorted(cands)
+
+
+def fzf_history(fzf, line, history):
+    """Let the user pick a history entry with fzf. Return it, or None."""
+    entries = []
+    seen = set()
+    for h in reversed(history.split("\n")):  # newest first, no duplicates
+        if h.strip() and h not in seen:
+            seen.add(h)
+            entries.append(h)
+    data = "\n".join(entries) + "\n"
+    base = [fzf, "--no-multi", "--query", line, "--prompt", "history> "]
+    for opts in (["--scheme=history"], []):  # old fzf lacks --scheme
+        r = subprocess.run(base + opts, input=data, stdout=subprocess.PIPE,
+                           universal_newlines=True)
+        if r.returncode != 2:
+            break
+    choice = r.stdout.rstrip("\n")
+    return choice if r.returncode == 0 and choice else None
+
+
+def kernel_cwd():
+    """The kernel's working directory (Linux), else the filter's."""
+    pid = os.environ.get("RLWRAP_COMMAND_PID")
+    if pid and pid != "0":
+        try:
+            return os.readlink("/proc/%s/cwd" % pid)
+        except OSError:
+            pass
+    return os.getcwd()
+
+
+def main():
+    rlwrap_dir = os.environ.get("MMATH_RLWRAP_FILTERDIR")
+    if rlwrap_dir:
+        sys.path.insert(0, rlwrap_dir)
+    import rlwrapfilter
+
+    data_dir = os.environ.get("MMATH_DATA_DIR") or os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))
+    session_dir = os.environ.get("MMATH_SESSION_DIR")
+    session_file = os.path.join(session_dir, "names") if session_dir else None
+    what = os.environ.get("MMATH_COMPLETE", "symbols,files,session").split(",")
+    fzf = os.environ.get("MMATH_FZF", "")
+
+    completer = Completer(data_dir, session_file, what, kernel_cwd)
+    f = rlwrapfilter.RlwrapFilter()
+    f.help_text = ("Usage: rlwrap -z mmath_filter <command>\n"
+                   "Completion and fzf history search for mmath.")
+
+    def on_complete(line, prefix, completions):
+        try:
+            return completer.complete(line, prefix)
+        except Exception as e:  # never let the filter die
+            f.warn("mmath_filter: completion failed: %r" % (e,))
+            return completions
+
+    def on_hotkey(key, prefix, postfix, history, histpos, *rest):
+        params = (key, prefix, postfix, history, histpos) + rest
+        if key != CTRL_R or not fzf:
+            return params
+        try:
+            choice = fzf_history(fzf, prefix + postfix, history)
+        except Exception as e:
+            f.warn("mmath_filter: fzf failed: %r" % (e,))
+            choice = None
+        if choice is None:
+            return ("", prefix, postfix, history, histpos) + rest
+        return ("", choice, "", history, histpos) + rest
+
+    f.completion_handler = on_complete
+    f.hotkey_handler = on_hotkey
+    f.tweak_readline_oob("rl_completer_word_break_characters", BREAK_CHARS)
+    f.tweak_readline_oob("rl_completer_quote_characters", QUOTE_CHARS)
+    f.run()
+
+
+if __name__ == "__main__":
+    main()
