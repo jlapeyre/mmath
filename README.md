@@ -1,9 +1,10 @@
 # mmath
 
 An interactive terminal for Mathematica's kernel: line editing, persistent
-history, TAB completion of Mathematica names, fuzzy history search with fzf,
-and a colored prompt. It runs the `math` kernel under
-[rlwrap](https://github.com/hanslub42/rlwrap).
+history, TAB completion that knows where you are (Mathematica names,
+`\[named characters]`, names you define, file names inside strings), fuzzy
+history search with fzf, and a colored prompt. It runs the `math` kernel
+under [rlwrap](https://github.com/hanslub42/rlwrap).
 
 If Wolfram Language is installed, `math` is probably already on your PATH, and
 it is Wolfram's own kernel. This is a different program that runs it, so it is
@@ -17,6 +18,8 @@ You need:
 * [rlwrap](https://github.com/hanslub42/rlwrap) (`dnf install rlwrap`,
   `apt install rlwrap`, `brew install rlwrap`)
 * bash (3.2 or later; macOS's `/bin/bash` is fine)
+* python3, for the completion described below and for fzf search.
+  Without it, TAB completes only from a fixed list of names.
 * optional: [fzf](https://github.com/junegunn/fzf), for fuzzy history search
 
 Then:
@@ -26,6 +29,8 @@ Then:
 mmath
 ```
 
+`install.sh` runs your kernel once to list the names your version of
+Mathematica knows (`--no-kernel` skips this and installs the bundled lists).
 `PREFIX=/usr/local ./install.sh` installs elsewhere, and
 `./install.sh --uninstall` removes it again. You can also run `./mmath`
 straight from this directory.
@@ -34,33 +39,67 @@ straight from this directory.
 
 | Key | Does |
 |---|---|
-| TAB | Complete a Mathematica name or a file name. Press TAB twice to list the choices. |
+| TAB | Complete what you are typing (see below). With several matches, the first TAB lists them. |
+| Shift-Tab | Cycle backward through the matches |
 | Up, Down | Previous and next input |
-| Ctrl-R | Search history (readline's incremental search) |
-| Ctrl-F | Search history with fzf, once you bind it (see [Configuration](#configuration)) |
+| Ctrl-R | Search history with fzf: type to narrow, Enter to pick, Esc to cancel. Without fzf, readline's own search. |
+| Ctrl-G | Cancel (a search, or the line) |
 | Ctrl-D | Quit (or `Quit[]`) |
 
-All the usual readline (bash-style) editing keys work.
+All the usual readline (bash-style) editing keys work. When you type `]`,
+`)` or `}`, the cursor briefly jumps to the matching bracket.
 
-**Completion.** TAB completes names from a list of Mathematica's built-in
-symbols and named characters, and file names in the current directory.
+**What TAB completes** depends on what is before the cursor:
+
+| You typed | TAB offers | Example |
+|---|---|---|
+| a name | Mathematica's names and the names you have defined | `FullSimp` → `FullSimplify`, `myFun` → `myFunction` |
+| a `$` name | the same | `$Vers` → `$Version` |
+| `\[` | named characters | `\[Alph` → `\[Alpha]` |
+| a context | names in it | `Developer`ToPack` → `Developer`ToPackedArray` |
+| inside a string | file names, relative to the kernel's directory | `Import["data/re` → `Import["data/results.csv"` |
+| inside a comment | nothing | |
+
+Names you define (`f[x_] := ...`, `data = ...`) can be completed after you
+press Enter, as can names from packages you load and names defined in your
+`init.m`.
 
 **History** is kept in `~/.mmath_history` (the last 10000 inputs). The first
-time you run this version, it copies your old history from `~/.math_history`
-(which it leaves in place).
+time you run mmath, it copies your old history from `~/.math_history` (which
+it leaves in place).
 
 ## Options
 
-Run `mmath --help` for the full list. Kernel options such as `-initfile`,
-`-noinit` and `-run` are passed through to the kernel. Examples:
+Run `mmath --help` for the full list. In short:
+
+| Option | Does |
+|---|---|
+| `-p`, `--prompt-color COLOR` | Prompt color (default `Cyan`; capitalized is bold; or an ANSI code like `'1;31'`) |
+| `--no-symbol-completion` | Don't complete Mathematica names or named characters |
+| `--no-file-completion` | Don't complete file names inside strings |
+| `--no-session-completion` | Don't complete names defined in the session (and don't load the kernel hook that exports them) |
+| `--no-fzf` | Keep readline's own Ctrl-R search |
+| `--kernel PATH` | Kernel to run |
+| `--history-file FILE` | History file (default `~/.mmath_history`) |
+| `--dry-run` | Print the command mmath would run, and exit |
+| `--rlwrap-opts OPTS` | Extra rlwrap options (see [How it works](#how-it-works)) |
+| `--` | Pass everything after it to the kernel unchanged |
+
+Kernel options such as `-initfile`, `-noinit` and `-run` are passed through to
+the kernel. Batch and info options (`-script`, `-version`, `-licenseinfo`, …)
+run the kernel directly, without rlwrap. Examples:
 
 ```sh
 mmath -p yellow                       # yellow In[n]:= prompt (Yellow = bold)
 mmath -initfile foo.m                 # run foo.m at startup
 mmath -run 'Print["Hello, world!"]'   # evaluate something at startup
 mmath --kernel /path/to/WolframKernel # run a different kernel
-mmath --dry-run                       # show the rlwrap command and exit
+mmath -script calc.wl                 # batch mode: runs the kernel directly
 ```
+
+The old flags `--no-f`, `--no-c` and `--no-z` still work (as
+`--no-symbol-completion`, `--no-file-completion` and `--no-fzf`), and `--no-r`
+is accepted and ignored. They will be removed in a later release.
 
 ## Configuration
 
@@ -69,24 +108,22 @@ mmath --dry-run                       # show the rlwrap command and exit
 | Variable | Meaning |
 |---|---|
 | `MMATH_KERNEL` | Kernel to run if `--kernel` isn't given. Otherwise mmath runs `math` from your PATH, or `wolfram`. |
-| `MMATH_DATA_DIR` | Where to look first for the word list `mma_words`. |
+| `MMATH_DATA_DIR` | Where to look first for mmath's data (`symbols.txt` and the rest). |
 
 On macOS the kernel is usually not on your PATH. Set `MMATH_KERNEL` to the
 kernel inside the app bundle, for example
 `/Applications/Mathematica.app/Contents/MacOS/WolframKernel`.
 
-**Readline settings and keys** go in `~/.inputrc`. mmath runs rlwrap with the
-application name `mmath`, so settings meant only for mmath can go in a
-`$if mmath` block. For example, this binds Ctrl-F to fzf history search:
+**Readline settings and keys** go in `~/.inputrc`, as for bash. mmath first
+reads its own settings (`share/mmath.inputrc`), then your `~/.inputrc` (so
+your settings win), then binds Ctrl-R to fzf. Readline knows mmath by the
+name `mmath`, so settings meant only for mmath can go in a `$if mmath` block:
 
 ```
 $if mmath
-"\C-f": rlwrap-hotkey
+set show-all-if-ambiguous off
 $endif
 ```
-
-(With rlwrap 0.47, fzf search also needs `--no-c`; see
-[Known issues](#troubleshooting-and-known-issues).)
 
 **Faster startup.** The kernel may check online for data updates before it
 shows the first prompt, which can take a minute or more. To turn this off, put
@@ -96,15 +133,41 @@ this line in `~/.Wolfram/Kernel/init.m`:
 $AllowDataUpdates = False;
 ```
 
+**After upgrading Mathematica**, run `./install.sh` again so that the list of
+names matches the new version.
+
 ## How it works
 
-mmath is a bash script. It finds the kernel and the word list, then runs the
-kernel under rlwrap, adding the kernel's `-rawterm` option so that rlwrap does
-the line editing. `mmath --dry-run` prints the exact command, one argument per
-line:
+mmath is a bash script that runs the kernel under rlwrap, adding the kernel's
+`-rawterm` option so that rlwrap does the line editing. Three more pieces are
+installed in `~/.local/share/mmath/`:
+
+* **`filters/mmath_filter`**, an rlwrap filter in Python. rlwrap hands it
+  every TAB press (with the current line) and every Ctrl-R. It decides what to
+  complete from the text before the cursor, and runs fzf for Ctrl-R. It also
+  sets readline's word boundaries to suit Mathematica, so that `x//Simp`,
+  `$Vers` and file names with `/`, `.` or `-` complete as one word.
+* **`session.wl`**, which mmath loads into the kernel at startup
+  (`-run 'Get[...]'`). After each evaluation it writes the names you have
+  defined to a file in a temporary directory for the session, if they
+  changed. The filter reads that file when you press TAB, so completion never
+  waits for the kernel. It works through `$Post`, after any `$Post` set in
+  your `init.m`; `In`/`Out` numbering and `%` are unaffected.
+* **`symbols.txt`** and **`named_chars.txt`**, the names to complete,
+  generated from your kernel by `tools/make-wordlists.wls`.
+
+`mmath --dry-run` prints the exact command, one argument per line:
 
 ```
 $ mmath --dry-run
+env
+INPUTRC=/run/user/1000/mmath.XXXXXX/inputrc
+RLWRAP_FILTERDIR=/home/you/.local/share/mmath/filters
+MMATH_RLWRAP_FILTERDIR=/usr/share/rlwrap/filters
+MMATH_DATA_DIR=/home/you/.local/share/mmath
+MMATH_COMPLETE=symbols,files,session
+MMATH_FZF=/usr/bin/fzf
+MMATH_SESSION_DIR=/run/user/1000/mmath.XXXXXX
 rlwrap
 -C
 mmath
@@ -112,47 +175,55 @@ mmath
 /home/you/.mmath_history
 -s
 10000
--c
--r
 -z
-handle_hotkeys
+mmath_filter
 -f
-/home/you/.local/share/mmath/mma_words
+/home/you/.local/share/mmath/symbols.txt
 -pCyan
 --extra-char-after-completion=
 /usr/local/bin/math
+-run
+'Block[{$ContextPath = {"System`"}}, Get["/home/you/.local/share/mmath/session.wl"]]'
 -rawterm
 ```
 
-What the rlwrap options do (see `man rlwrap`):
+The `XXXXXX` is filled in when mmath really runs; the directory holds the
+session's readline settings and the exported names, and is removed when mmath
+exits.
 
-| Option | Purpose | mmath option to turn it off |
-|---|---|---|
-| `-C mmath` | Readline application name (for `$if mmath`) | |
-| `-H FILE`, `-s 10000` | History file and size | |
-| `-c` | Complete file names | `--no-c` |
-| `-r` | Also complete every word seen in input and output | `--no-r` |
-| `-z handle_hotkeys` | rlwrap's stock hotkey filter, which provides fzf search. Left out when fzf isn't installed. | `--no-z` |
-| `-f FILE` | Complete words from this list | `--no-f` |
-| `-pCOLOR` | Prompt color | |
-| `--extra-char-after-completion=` | Don't add a space after a completed name | |
+| Part | Purpose |
+|---|---|
+| `INPUTRC=...` | The session's readline settings: `mmath.inputrc`, your `~/.inputrc`, and the Ctrl-R binding |
+| `RLWRAP_FILTERDIR`, `-z mmath_filter` | Run mmath's filter |
+| `MMATH_*` | Settings for the filter |
+| `-C mmath` | Readline application name (for `$if mmath`) |
+| `-H FILE`, `-s 10000` | History file and size |
+| `-f FILE` | Turns TAB completion on (the filter supplies the matches) |
+| `-pCOLOR` | Prompt color |
+| `--extra-char-after-completion=` | Don't add a space after a completed name |
+| `-run '...session.wl...'` | Load the hook that exports your names |
 
-mmath looks for the word list `mma_words` in `$MMATH_DATA_DIR`, then next to
-the script, then in `../share/mmath` relative to the script, then in
-`~/.local/share/mmath` (or `$XDG_DATA_HOME/mmath`), then `~/.Wolfram/`.
+To pass more options to rlwrap, use `--rlwrap-opts`, for example
+`mmath --rlwrap-opts '-m -M .wl'` to edit long input in your `$EDITOR` with
+Ctrl-^ (see `man rlwrap`). The options are split at spaces; quotes inside
+them aren't supported.
 
 ## Troubleshooting and known issues
 
-* **fzf search crashes rlwrap 0.47** ("Unmatched [ in regex") when file
-  completion (`-c`) is on. This is
-  [rlwrap issue #211](https://github.com/hanslub42/rlwrap/issues/211), fixed
-  in rlwrap 0.48. On 0.47 (which Fedora 42 ships), run `mmath --no-c` if you
-  use fzf search.
-* **Completion mixes file names and Mathematica names**, and with `-c` on,
-  TAB completes nothing after `//`, `/.` or `/@` (as in `x//Simp`).
-  `--no-c` fixes the second problem.
-* **The word list is dated.** It lists named characters (such as `Alpha`) as
-  if they were symbols, and misses symbols added in recent versions.
+* **"python3 not found, so completion is basic"**: mmath needs python3 to run
+  its filter. Without it, TAB completes Mathematica names from a fixed list
+  (no file names, named characters or your own names), and Ctrl-R is
+  readline's search.
+* **Your names stop completing** if you set `$Post` yourself during a session,
+  since that replaces mmath's hook. Setting it in `init.m` is fine.
+* **TAB with the cursor in the middle of a line** may misjudge the context in
+  unusual cases: rlwrap tells the filter the line and the word being
+  completed, but not where the cursor is.
+* **rlwrap 0.47**: the crash with fzf search and file completion
+  ([rlwrap issue #211](https://github.com/hanslub42/rlwrap/issues/211)) no
+  longer affects mmath, which uses neither rlwrap's `-c` nor its stock
+  `handle_hotkeys` filter.
+* **macOS** should work (the script sticks to bash 3.2), but is untested.
 * **Slow startup**: see "Faster startup" above.
 
 ## License
