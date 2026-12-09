@@ -1,10 +1,25 @@
 # mmath
 
-An interactive terminal for Mathematica's kernel: line editing, persistent
-history, TAB completion that knows where you are (Mathematica names,
-`\[named characters]`, names you define, file names inside strings), fuzzy
-history search with fzf, and color (the prompt, the output, and your input
-once you press Enter). It runs the `math` kernel under
+A better terminal for Mathematica's kernel, with syntax highlighting, TAB
+completion that knows where you are, and fuzzy history search.
+
+![An mmath session: highlighted input and output, including 2D output and a message](docs/screenshot.svg)
+
+* **Syntax highlighting** of your input and the kernel's output:
+  Mathematica's own names, numbers, strings, comments, and patterns and
+  slots (`x_`, `#`, `&`). `Out[n]=` labels take the prompt's color, so
+  results are easy to find when you scroll back, and message names such as
+  `Power::infy:` are red. 2D output (exponents, fractions) keeps its layout.
+  Your input is highlighted when you press Enter. You can change the colors.
+* **TAB completion** that depends on where the cursor is: Mathematica's
+  names, `\[named characters]`, names you have defined, and file names
+  inside strings.
+* **Fuzzy history search** with [fzf](https://github.com/junegunn/fzf) on
+  Ctrl-R.
+* **Line editing and history** as in bash: the usual readline keys, your
+  `~/.inputrc`, and history kept from one session to the next.
+
+mmath runs the `math` kernel under
 [rlwrap](https://github.com/hanslub42/rlwrap).
 
 If Wolfram Language is installed, `math` is probably already on your PATH, and
@@ -19,9 +34,9 @@ You need:
 * [rlwrap](https://github.com/hanslub42/rlwrap) (`dnf install rlwrap`,
   `apt install rlwrap`, `brew install rlwrap`)
 * bash (3.2 or later; macOS's `/bin/bash` is fine)
-* python3, for the completion and color described below and for fzf search.
-  Without it, TAB completes only from a fixed list of names, and only the
-  prompt is colored.
+* python3, for syntax highlighting, the completion described below and fzf
+  search. Without it, TAB completes only from a fixed list of names, and
+  only the prompt is colored.
 * optional: [fzf](https://github.com/junegunn/fzf), for fuzzy history search
 
 Then:
@@ -70,13 +85,12 @@ press Enter, as can names from packages you load and names defined in your
 time you run mmath, it copies your old history from `~/.math_history` (which
 it leaves in place).
 
-**Color.** The `Out[n]=` labels take the prompt's color, so outputs are easy
-to find when you scroll back. In the output, Mathematica's own names,
-numbers and message names (`Power::infy:`) are colored; output from `Print`
-is left alone. The line you typed is colored too, once you press Enter:
-readline can't color text while you are typing it. Color is on when mmath
-runs in a terminal; `--color=never` or the `NO_COLOR` environment variable
-turns it off.
+**Syntax highlighting** is on when mmath runs in a terminal.
+`--color=never`, or setting the `NO_COLOR` environment variable, turns it
+off, and `MMATH_COLORS` changes the colors (see
+[Configuration](#configuration)). The line you type is highlighted when you
+press Enter, since readline can't color text while you are typing it.
+Output from `Print` is left plain, so that prose isn't colored as code.
 
 ## Options
 
@@ -85,7 +99,7 @@ Run `mmath --help` for the full list. In short:
 | Option                       | Does                                                                                           |
 | ---------------------------- | ---------------------------------------------------------------------------------------------- |
 | `-p`, `--prompt-color COLOR` | Prompt color (default `Cyan`; capitalized is bold; or an ANSI code like `'1;31'`)              |
-| `--color[=WHEN]`             | Color output and input: `auto` (in a terminal, unless `NO_COLOR` is set), `always` or `never`  |
+| `--color[=WHEN]`             | Syntax highlighting: `auto` (in a terminal), `always` or `never`; plain `--color` is `always`  |
 | `--no-symbol-completion`     | Don't complete Mathematica names or named characters                                           |
 | `--no-file-completion`       | Don't complete file names inside strings                                                       |
 | `--no-session-completion`    | Don't complete names defined in the session (and don't load the kernel hook that exports them) |
@@ -120,8 +134,8 @@ is accepted and ignored. They will be removed in a later release.
 | ---------------- | -------------------------------------------------------------------------------------------------- |
 | `MMATH_KERNEL`   | Kernel to run if `--kernel` isn't given. Otherwise mmath runs `math` from your PATH, or `wolfram`. |
 | `MMATH_DATA_DIR` | Where to look first for mmath's data (`symbols.txt` and the rest).                                 |
-| `MMATH_COLORS`   | Colors to use instead of the defaults; see below.                                                  |
-| `NO_COLOR`       | If set (and not empty), don't color, as with `--color=never`.                                      |
+| `MMATH_COLORS`   | Highlighting colors to use instead of the defaults; see below.                                     |
+| `NO_COLOR`       | If set (and not empty), no syntax highlighting, as with `--color=never`.                           |
 
 On macOS the kernel is usually not on your PATH. Set `MMATH_KERNEL` to the
 kernel inside the app bundle, for example
@@ -138,7 +152,7 @@ set show-all-if-ambiguous off
 $endif
 ```
 
-**Colors** are set with `MMATH_COLORS`, a list of `kind=code` items
+**Highlighting colors** are set with `MMATH_COLORS`, a list of `kind=code` items
 separated by colons, where the code is an ANSI color code (as in `LS_COLORS`;
 `1;` makes it bold). An empty code turns that kind off. For example:
 
@@ -171,8 +185,8 @@ names matches the new version.
 ## How it works
 
 mmath is a bash script that runs the kernel under rlwrap, adding the kernel's
-`-rawterm` option so that rlwrap does the line editing. Three more pieces are
-installed in `~/.local/share/mmath/`:
+`-rawterm` option so that rlwrap does the line editing. The rest is installed
+in `~/.local/share/mmath/`:
 
 * **`filters/mmath_filter`**, an rlwrap filter in Python. rlwrap hands it
   every TAB press (with the current line) and every Ctrl-R. It decides what to
@@ -180,15 +194,18 @@ installed in `~/.local/share/mmath/`:
   sets readline's word boundaries to suit Mathematica, so that `x//Simp`,
   `$Vers` and file names with `/`, `.` or `-` complete as one word. rlwrap
   also passes it the kernel's output, and your input line as the terminal
-  echoes it, which it colors before they are shown.
+  echoes it, and the filter highlights them before they are shown.
 * **`session.wl`**, which mmath loads into the kernel at startup
   (`-run 'Get[...]'`). After each evaluation it writes the names you have
   defined to a file in a temporary directory for the session, if they
   changed. The filter reads that file when you press TAB, so completion never
   waits for the kernel. It works through `$Post`, after any `$Post` set in
   your `init.m`; `In`/`Out` numbering and `%` are unaffected.
-* **`symbols.txt`** and **`named_chars.txt`**, the names to complete,
-  generated from your kernel by `tools/make-wordlists.wls`.
+* **`symbols.txt`** and **`named_chars.txt`**, the names to complete (and,
+  in `symbols.txt`, to highlight), generated from your kernel by
+  `tools/make-wordlists.wls`.
+* **`mmath.inputrc`**, readline settings for mmath (see
+  [Configuration](#configuration)).
 
 `mmath --dry-run` prints the exact command, one argument per line:
 
@@ -250,10 +267,12 @@ also stands for a line break; see `man rlwrap`.
 
 ## Troubleshooting and known issues
 
-* **"python3 not found, so completion is basic"**: mmath needs python3 to run
-  its filter. Without it, TAB completes Mathematica names from a fixed list
-  (no file names, named characters or your own names), and Ctrl-R is
-  readline's search.
+* **"python3 not found"** or **"rlwrap's rlwrapfilter.py not found"**: mmath
+  needs python3 and rlwrap's Python module `rlwrapfilter.py` (which comes
+  with rlwrap) to run its filter. Without them, there is no syntax
+  highlighting (only the prompt is colored), TAB completes Mathematica names
+  from a fixed list (no file names, named characters or your own names), and
+  Ctrl-R is readline's search.
 * **Your names stop completing** if you set `$Post` yourself during a session,
   since that replaces mmath's hook. Setting it in `init.m` is fine.
 * **TAB with the cursor in the middle of a line** may misjudge the context in
@@ -263,11 +282,11 @@ also stands for a line break; see `man rlwrap`.
   ([rlwrap issue #211](https://github.com/hanslub42/rlwrap/issues/211)) no
   longer affects mmath, which uses neither rlwrap's `-c` nor its stock
   `handle_hotkeys` filter.
-* **Colors in the output are a best guess.** The kernel prints strings
+* **Highlighting of output is a best guess.** The kernel prints strings
   without quotes, so a word in a string that is also a Mathematica name is
   colored like one. In 2D output a number or name split across lines may be
-  colored in part. For exact colors, put `$PrePrint = InputForm;` in your
-  `init.m`: each output is then printed on one line, as input.
+  colored in part. For exact highlighting, put `$PrePrint = InputForm;` in
+  your `init.m`: each output is then printed on one line, as input.
 * **macOS** should work (the script sticks to bash 3.2), but is untested.
 * **Slow startup**: see "Faster startup" above.
 
