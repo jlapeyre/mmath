@@ -1,14 +1,31 @@
-#!/bin/sh
+#!/usr/bin/env bash
+#
+# mmath: an interactive terminal for the Mathematica kernel.
+#
+# Runs the kernel (math) under rlwrap, which adds line editing, history and
+# TAB completion. Run `mmath --help` for usage, and see README.md.
+#
+# This script must keep working with bash 3.2 (macOS's /bin/bash): no
+# associative arrays, no ${var,,}, no `mapfile`.
+#
+# SPDX-License-Identifier: MIT
 
-MATH_EXE=/usr/local/bin/math
+VERSION=0.1.0
 
-PROMPT_COLOR="Cyan"
+PROMPT_COLOR=Cyan
 USE_C=1
 USE_R=1
 USE_Z=1
 USE_F=1
+DRY_RUN=0
+KERNEL=
+HISTORY_FILE=$HOME/.mmath_history
+OLD_HISTORY_FILE=$HOME/.math_history
+HISTORY_SIZE=10000
+WORD_FILE_NAME=mma_words
 
-# List allowed MathKernel options, mark those that need arguments
+# Kernel options that mmath passes through. Those marked ":arg" take a value.
+# -rawterm is always added, so it isn't listed.
 MK_OPTS="
 -activate:arg
 -licenseid
@@ -20,7 +37,6 @@ MK_OPTS="
 -run:arg
 -script:arg
 -noprompt
--rawterm
 -wstp
 -machineid
 -machineinfo
@@ -28,154 +44,279 @@ MK_OPTS="
 "
 
 print_help() {
-    cat <<EOF
-mmath – REPL features for Mathematica's CLI (math)
+    cat <<'EOF'
+mmath: an interactive terminal for the Mathematica kernel
 
-Usage:
-  mmath [wrapper options] [Mathematica options]
+Usage: mmath [options] [kernel options]
 
-`mmath` configures `rlwrap` for use with Mathematica's native REPL.
+Runs the Mathematica kernel (math) under rlwrap, which adds line editing,
+persistent history (~/.mmath_history), TAB completion of Mathematica names
+and file names, and a colored prompt.
 
-Options configuring `rlwrap`:
+Options:
+  -p, --prompt-color COLOR
+      Color of the In[n]:= prompt (default: Cyan). A capitalized name is
+      bold. Names: black, red, green, yellow, blue, cyan, purple, white.
+      An ANSI color spec also works, e.g. -p '1;31' for bold red.
 
-  -p COLOR, --prompt-color=COLOR
-      Set color of the prompt (default: Cyan). If the color is capitalized,
-      use bold styling. Available colors: black, red, green, yellow, blue, cyan, purple, white.
-      An ANSI color spec may be used, as well.
-      Examples: -p blue, -p '1;31' for bold red.
-
-  --no-c
-      Do NOT enable filename completion by TAB in prompts.
-
-  --no-r
-      Do NOT enable write/read input history.
-
-  --no-z
-      Do NOT enable ctrl-g for fzf-based history search. Enabled by default, using
-      rlwrap's -z handle_hotkeys.
+  --kernel PATH
+      Kernel to run. Default: $MMATH_KERNEL if set, else math on your PATH,
+      else wolfram on your PATH.
 
   --no-f
-      Do NOT enable TAB completion of Mathematica reserved words taken from ~/.Wolfram/mma_words.
+      Don't complete Mathematica names with TAB.
+
+  --no-c
+      Don't complete file names with TAB.
+
+  --no-r
+      Don't add every word seen in input and output to the completion list.
+      (History is always kept.)
+
+  --no-z
+      Don't load rlwrap's handle_hotkeys filter (fzf history search). It is
+      also skipped when fzf isn't installed.
+
+  --dry-run
+      Print the command mmath would run, one argument per line, and exit.
 
   -h, --help
       Show this help and exit.
 
-Mathematica (MathKernel) options:
+  --version
+      Show mmath's version and exit.
+
+Kernel options (passed through to the kernel):
 
   Licensing:
     -activate ACTKEY       Activate Mathematica with a key and exit.
     -licenseid             Show your $LicenseID and exit.
     -licenseinfo           Show detailed license info and exit.
     -lmverbose             Print info about MathLM communication.
-    -pwfile FILE           Use the password file instead of standard activation.
+    -pwfile FILE           Use this password file.
 
   Startup:
-    -initfile FILE         Run commands from the specified initialization file.
-    -noinit                Do not load standard initialization files.
-    -run CMD               Execute CMD on startup.
+    -initfile FILE         Run commands from FILE at startup.
+    -noinit                Don't load the standard init files.
+    -run CMD               Evaluate CMD at startup.
 
-  Execution Mode:
-    -script FILE           Run Mathematica in script mode (batch; take code from FILE).
-    -noprompt              Hide the usual Mathematica prompt and banners.
-    -wstp                  Use WSTP (Wolfram Symbolic Transfer Protocol) only.
+  Execution mode:
+    -script FILE           Run FILE in batch mode.
+    -noprompt              Hide the In[n]:= prompts and the banner.
+    -wstp                  Communicate only via WSTP.
 
-  Utility:
+  Information:
     -machineid             Print $MachineID and exit.
-    -machineinfo           Print $MachineName and $MachineID (tab-separated), then exit.
-    -version               Print Mathematica version and exit.
+    -machineinfo           Print $MachineName and $MachineID, then exit.
+    -version               Print the kernel version and exit.
 
-Additional notes:
-  - The -rawterm option is always enabled for the best interactive readline support; you do not need to set it.
-  - Any unrecognized/math options not listed above are ignored with a warning.
-  - Arguments after a recognized MathKernel option that requires a value (e.g., -initfile myfile) are passed as expected.
+  -rawterm is always added. Other kernel options are ignored with a warning.
+  Options that take a value also accept the form -initfile=FILE.
+
+Environment:
+  MMATH_KERNEL     Kernel to run, if --kernel isn't given.
+  MMATH_DATA_DIR   Directory holding the word list (mma_words).
 
 Examples:
   mmath -p yellow -initfile foo.m
-      Starts Mathematica with a yellow prompt and initialization file foo.m
+      Yellow prompt; run foo.m at startup.
 
-  mmath --no-f -run 'Print[\\"Hello, world!\\"]'
-      Disables word completion, runs a command on startup
+  mmath -run 'Print["Hello, world!"]'
+      Evaluate a command at startup.
 
-  mmath -licenseinfo
-      Prints licensing information and exits
-
+  mmath --dry-run
+      Show the rlwrap command line.
 EOF
 }
 
-# args parsing
-MATH_ARGS=
+die() {
+    printf 'mmath: %s\n' "$*" >&2
+    exit 1
+}
+
+warn() {
+    printf 'mmath: %s\n' "$*" >&2
+}
+
+# Print one argument, quoted for the shell if needed.
+shquote() {
+    local sq="'" esc="'\\''"
+    case $1 in
+        '') printf "''\n" ;;
+        *[!A-Za-z0-9_./:=,+@%-]*) printf "'%s'\n" "${1//$sq/$esc}" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+# The directory this script lives in, following symlinks.
+script_dir() {
+    local src=${BASH_SOURCE[0]} dir
+    while [ -L "$src" ]; do
+        dir=$(cd -P "$(dirname "$src")" && pwd)
+        src=$(readlink "$src")
+        case $src in
+            /*) ;;
+            *) src=$dir/$src ;;
+        esac
+    done
+    cd -P "$(dirname "$src")" && pwd
+}
+
+# Print the path of the kernel to run, or exit with an error.
+find_kernel() {
+    local k
+    if [ -n "$KERNEL" ]; then
+        k=$KERNEL
+        case $k in
+            */*) ;;
+            *) k=$(type -P "$k") ;;
+        esac
+        if [ -z "$k" ] || [ -d "$k" ] || [ ! -x "$k" ]; then
+            die "kernel '$KERNEL' not found or not executable"
+        fi
+    else
+        k=$(type -P math) || k=$(type -P wolfram) ||
+            die "can't find the Mathematica kernel (math or wolfram) on your PATH." \
+                "Use --kernel PATH or set MMATH_KERNEL."
+    fi
+    printf '%s\n' "$k"
+}
+
+# Print the path of the completion word list, or nothing if there is none.
+find_word_file() {
+    local here d
+    here=$(script_dir)
+    for d in ${MMATH_DATA_DIR:+"$MMATH_DATA_DIR"} \
+             "$here" \
+             "$here/../share/mmath" \
+             "${XDG_DATA_HOME:-$HOME/.local/share}/mmath" \
+             "$HOME/.Wolfram"; do
+        if [ -r "$d/$WORD_FILE_NAME" ]; then
+            d=$(cd -P "$d" && pwd)
+            printf '%s\n' "$d/$WORD_FILE_NAME"
+            return
+        fi
+    done
+}
+
+# Is $1 a kernel option we pass through? Sets OPT_NEEDS_ARG.
+is_kernel_opt() {
+    local def
+    for def in $MK_OPTS; do
+        if [ "$1" = "${def%%:*}" ]; then
+            OPT_NEEDS_ARG=0
+            [ "${def#*:}" = arg ] && OPT_NEEDS_ARG=1
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Parse the command line.
+MATH_ARGS=()
 while [ $# -gt 0 ]; do
-    case "$1" in
+    case $1 in
         -h|--help)
             print_help
             exit 0
             ;;
+        --version)
+            printf 'mmath %s\n' "$VERSION"
+            exit 0
+            ;;
+        -p|--prompt-color)
+            [ $# -gt 1 ] || die "option $1 needs a value"
+            shift
+            PROMPT_COLOR=$1
+            ;;
         --prompt-color=*)
-            PROMPT_COLOR="${1#*=}"
+            PROMPT_COLOR=${1#*=}
             ;;
-        -p)
-            shift; [ $# -gt 0 ] && PROMPT_COLOR="$1" || { echo "Missing arg for -p"; exit 1; }
+        --kernel)
+            [ $# -gt 1 ] || die "option $1 needs a value"
+            shift
+            KERNEL=$1
             ;;
-        --prompt-color)
-            shift; [ $# -gt 0 ] && PROMPT_COLOR="$1" || { echo "Missing arg for --prompt-color"; exit 1; }
+        --kernel=*)
+            KERNEL=${1#*=}
             ;;
+        --dry-run) DRY_RUN=1 ;;
         --no-c) USE_C=0 ;;
         --no-r) USE_R=0 ;;
         --no-z) USE_Z=0 ;;
         --no-f) USE_F=0 ;;
-        *)
-            # Check if argument is an allowed MathKernel option (with or without arg)
-            ALLOWED=0
-            for DEF in $MK_OPTS; do
-                OPT="${DEF%%:*}"
-                NEEDS_ARG=0
-                [ "${DEF#*:}" = "arg" ] && NEEDS_ARG=1
-                if [ "$1" = "$OPT" ]; then
-                    ALLOWED=1
-                    if [ $NEEDS_ARG -eq 1 ]; then
-                        shift
-                        [ $# -eq 0 ] && { echo "Option $OPT requires an argument"; exit 1; }
-                        MATH_ARGS="$MATH_ARGS $OPT \"$1\""
-                    else
-                        MATH_ARGS="$MATH_ARGS $OPT"
-                    fi
-                    break
-                fi
-            done
-            # Handle -option=value form for options needing arguments
-            if [ $ALLOWED -eq 0 ]; then
-                for DEF in $MK_OPTS; do
-                    OPT="${DEF%%:*}"
-                    NEEDS_ARG=0
-                    [ "${DEF#*:}" = "arg" ] && NEEDS_ARG=1
-                    if [ $NEEDS_ARG -eq 1 ] && [ "${1%%=*}" = "$OPT" ]; then
-                        ALLOWED=1
-                        ARGVAL="${1#*=}"
-                        MATH_ARGS="$MATH_ARGS $OPT \"$ARGVAL\""
-                        break
-                    fi
-                done
+        -rawterm) ;;  # always added
+        -*=*)
+            if is_kernel_opt "${1%%=*}" && [ "$OPT_NEEDS_ARG" = 1 ]; then
+                MATH_ARGS+=("${1%%=*}" "${1#*=}")
+            else
+                warn "warning: option '$1' is not recognized, ignored."
             fi
-            if [ $ALLOWED -eq 0 ]; then
-                echo "Warning: argument '$1' is not recognized, ignored."
+            ;;
+        *)
+            if is_kernel_opt "$1"; then
+                if [ "$OPT_NEEDS_ARG" = 1 ]; then
+                    [ $# -gt 1 ] || die "option $1 needs a value"
+                    MATH_ARGS+=("$1" "$2")
+                    shift
+                else
+                    MATH_ARGS+=("$1")
+                fi
+            else
+                warn "warning: argument '$1' is not recognized, ignored."
             fi
             ;;
     esac
     shift
 done
 
-# Build rlwrap options
-RLWRAP_OPTS=
-[ "$USE_C" = 1 ] && RLWRAP_OPTS="$RLWRAP_OPTS -c"
-[ "$USE_R" = 1 ] && RLWRAP_OPTS="$RLWRAP_OPTS -r"
-[ "$USE_Z" = 1 ] && RLWRAP_OPTS="$RLWRAP_OPTS -z handle_hotkeys"
-[ "$USE_F" = 1 ] && RLWRAP_OPTS="$RLWRAP_OPTS -f ~/.Wolfram/mma_words"
-RLWRAP_OPTS="$RLWRAP_OPTS -p'$PROMPT_COLOR'"
+[ -n "$KERNEL" ] || KERNEL=${MMATH_KERNEL:-}
+KERNEL_PATH=$(find_kernel) || exit 1
 
-# Size of history file
-RLWRAP_OPTS="$RLWRAP_OPTS -s 10000"
+if [ "$DRY_RUN" = 0 ]; then
+    type -P rlwrap >/dev/null ||
+        die "rlwrap not found. Install it with your package manager" \
+            "(e.g. dnf, apt or brew install rlwrap)."
+fi
 
-# Do not add an extra space after word completion.
-RLWRAP_OPTS="$RLWRAP_OPTS --extra-char-after-completion="
+# fzf history search needs fzf.
+if [ "$USE_Z" = 1 ] && ! type -P fzf >/dev/null; then
+    USE_Z=0
+fi
 
-eval exec rlwrap $RLWRAP_OPTS "$MATH_EXE" $MATH_ARGS -rawterm
+if [ "$USE_F" = 1 ]; then
+    WORD_FILE=$(find_word_file)
+    if [ -z "$WORD_FILE" ]; then
+        warn "warning: word list '$WORD_FILE_NAME' not found; TAB won't complete" \
+             "Mathematica names. Run install.sh, or set MMATH_DATA_DIR."
+        USE_F=0
+    fi
+fi
+
+# Build the rlwrap options.
+RL=(-C mmath -H "$HISTORY_FILE" -s "$HISTORY_SIZE")
+[ "$USE_C" = 1 ] && RL+=(-c)
+[ "$USE_R" = 1 ] && RL+=(-r)
+[ "$USE_Z" = 1 ] && RL+=(-z handle_hotkeys)
+[ "$USE_F" = 1 ] && RL+=(-f "$WORD_FILE")
+RL+=("-p$PROMPT_COLOR")
+# Don't add a space after a completed word.
+RL+=(--extra-char-after-completion=)
+
+CMD=(rlwrap "${RL[@]}" "$KERNEL_PATH" "${MATH_ARGS[@]}" -rawterm)
+
+if [ "$DRY_RUN" = 1 ]; then
+    for a in "${CMD[@]}"; do
+        shquote "$a"
+    done
+    exit 0
+fi
+
+# History used to live in ~/.math_history (rlwrap named it after the kernel).
+# Copy it once; the old file stays as a backup.
+if [ ! -e "$HISTORY_FILE" ] && [ -f "$OLD_HISTORY_FILE" ]; then
+    cp -p "$OLD_HISTORY_FILE" "$HISTORY_FILE" &&
+        warn "copied your history from $OLD_HISTORY_FILE to $HISTORY_FILE"
+fi
+
+exec "${CMD[@]}"
