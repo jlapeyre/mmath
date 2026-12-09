@@ -9,14 +9,14 @@ the improvement plan and its progress are in [plan.md](plan.md).
 mmath                      the script (bash 3.2+)
 install.sh                 installs to $PREFIX/bin and $PREFIX/share/mmath
 share/                     mmath's data directory, installed as-is
-  symbols.txt              names to complete (generated)
+  symbols.txt              names to complete and color (generated)
   named_chars.txt          named characters (generated)
   mmath.inputrc            readline settings
   session.wl               kernel hook: exports session names via $Post
-  filters/mmath_filter     rlwrap filter (Python): completion and fzf
+  filters/mmath_filter     rlwrap filter (Python): completion, fzf, color
 tools/make-wordlists.wls   generates the two word lists from a kernel
 test/args.sh               command-line tests (mmath --dry-run)
-test/test_filter.py        unit tests for the filter's completion logic
+test/test_filter.py        unit tests for the filter's completion and color
 ```
 
 When run from the repository, mmath uses `share/` next to it; when
@@ -70,6 +70,30 @@ Learned while writing `mmath_filter` (rlwrap 0.47.1):
   reads `/proc/$RLWRAP_COMMAND_PID/cwd` instead (Linux only).
 * fzf runs from the hotkey handler: it reads the candidates from a pipe and
   draws on `/dev/tty`.
+
+## Color notes
+
+* rlwrap's filter sees the first line of output after each input as the
+  echo (the input line, as the terminal echoes it); rlwrap shows what the
+  echo handler returns in place of the line the user typed. That is how the
+  input gets colored after Enter.
+* The rest of the output reaches the output handler in chunks of up to 2047
+  bytes (measured), which may cut lines in two.
+* At startup the first output line (the banner) also goes to the echo
+  handler, so the filter only colors an echo after it has seen input.
+* A prompt handler's return value must not contain a newline, or the
+  filter dies (`rlwrapfilter.py` sends an error).
+* What the kernel prints in `-rawterm` mode (Mathematica 15.0.1): an
+  `Out[n]=` block starts after a blank line, with 2D lines (exponents,
+  numerators) *above* the label; `MatrixForm` output has blank lines inside
+  the block; messages are 2D too, with their `Sym::tag:` label at column 0;
+  `Print` output comes right after the echo, with no blank line; and a blank
+  line comes before every prompt.
+* Long OutputForm lines are wrapped with continuation lines that start
+  with `>`.
+* To check colors on screen without a person, drive mmath with pexpect and
+  feed the output to the `pyte` terminal emulator (installed in a throwaway
+  venv), then read each cell's color.
 
 ## Kernel notes
 
