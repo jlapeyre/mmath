@@ -46,8 +46,9 @@ Leave `~/.Wolfram/mma_words` alone; it is only a fallback.
 **Progress:**
 
 - [x] Review and plan (merged to `main`)
-- [x] Phase 1: cleanup release (`v0.1.0`), branch `cleanup`
-- [ ] Phase 2: completion, flags, Python filter (`v0.2.0`), branch `completion`
+- [x] Phase 1: cleanup release (`v0.1.0`), branch `cleanup`. Installed with
+      `install.sh`; old `~/bin/mmath` deleted.
+- [x] Phase 2: completion, flags, Python filter (`v0.2.0`), branch `completion`
 - [ ] Phase 3: color within rlwrap (`v0.3.0`), branch `color`
 - [ ] (deferred) Phase 4: prompt_toolkit front end
 
@@ -311,6 +312,64 @@ Branch `cleanup`; then merge and tag `v0.1.0`.
 
 Branch `completion`; then merge and tag `v0.2.0`.
 
+### Phase 2 notes (done 2026-12-08)
+
+What was built, and decisions made along the way (sensible defaults, not
+asked):
+
+- **Layout:** data lives in `share/` in the repo (`symbols.txt`,
+  `named_chars.txt`, `mmath.inputrc`, `session.wl`, `filters/mmath_filter`)
+  and is installed as `$PREFIX/share/mmath/`. mmath looks in
+  `$MMATH_DATA_DIR`, `<script dir>/share`, `<script dir>/../share/mmath`, then
+  `$XDG_DATA_HOME/mmath`; `~/.Wolfram/mma_words` is the last fallback. The
+  repo's `mma_words` is removed.
+- **Word breaks and quotes:** instead of rlwrap 0.48's `--break-chars`, the
+  filter sends `tweak_readline_oob` at startup (works on 0.47.1): break
+  characters are everything except letters, digits, `$` and `` ` ``, and `"`
+  is a readline quote character. So `$Vers` is one word, and inside an open
+  string the whole path is one word (readline also adds the closing `"`
+  after a single file match). No odd fragments.
+- **Cursor position:** rlwrap passes the whole line, not the text before the
+  cursor; the filter assumes the cursor is at the end or after the last
+  occurrence of the word. Documented as a known issue.
+- **Contexts:** `symbols.txt` also holds the qualified `Developer`` names.
+  `Dev<TAB>` offers the context `Developer``; a word containing `` ` ``
+  completes qualified names (`Developer``, `System``, `Global``).
+- **Empty word in code** (TAB right after `[`) offers nothing, instead of all
+  ~8000 names. After `\[` it offers all named characters.
+- **Single named character** gets its closing `]` (`\[Alph` → `\[Alpha]`).
+- **The per-session inputrc** is written by mmath into the session directory:
+  `$include` of `mmath.inputrc`, then the user's `$INPUTRC`, `~/.inputrc` or
+  `/etc/inputrc`, then `"\C-r": rlwrap-hotkey` if fzf is used. The order
+  differs from the earlier plan (user file first): mmath's settings come
+  first so the user's win, and the Ctrl-R binding comes last so it lands in
+  the user's keymap (e.g. after `set editing-mode vi`). INPUTRC is set
+  whenever the data directory exists, not only when fzf is found, so the
+  3.6 settings always apply.
+- **Session directory:** `mktemp -d $XDG_RUNTIME_DIR/mmath.XXXXXX` (falls
+  back to `$TMPDIR` or `/tmp`). Because it must be removed on exit, mmath now
+  runs rlwrap as a child (with an EXIT trap) instead of `exec`.
+- **Session hook (3.4, option 2):** kept; testing found no problems. Several
+  `-run` options work, so the hook's `-run` simply comes before the user's.
+  It is loaded inside `Block[{$ContextPath = {"System`"}}, Get[...]]` so its
+  own names can't resolve to the user's Global` symbols. It leaves out
+  Module temporaries (`x$123`).
+- **Without python3** (or without rlwrap's `rlwrapfilter.py`), mmath warns
+  and falls back to `-f symbols.txt` only: no file, named-character or
+  session completion, and readline's Ctrl-R.
+- **Flags:** as in 3.5. Unknown `--options` are an error (likely a typo of
+  an mmath option); unknown single-dash options and bare words go to the
+  kernel with a note. `--rlwrap-opts` is split at whitespace with
+  `read -a` (no eval, no quoting).
+- **fzf:** history newest first without duplicates, the current line as the
+  query, `--scheme=history` (retried without it for old fzf), full screen.
+- **Tests:** `test/args.sh` (90 checks, fake programs on its own PATH, passes
+  on bash 5.2 and 3.2.57) and `test/test_filter.py` (35 unit tests).
+  End-to-end checks with pexpect and the real kernel are described in
+  `development_notes.md`.
+- **`~/.inputrc`:** backed up to `~/.inputrc.bak-mmath`; the old
+  rlwrap-hotkey block (C-g/C-f lines and their comments) removed.
+
 ### 3.1 Ship our own rlwrap filter instead of editing `/usr/share`
 
 Add `filters/mmath_filter`, written in Python (decided) on top of the
@@ -368,13 +427,16 @@ Then:
 
 ### 3.3 Generate the word lists from the user's own kernel
 
-- [ ] `tools/make-wordlists.wls` writes `symbols.txt` (from `Names["System`*"]`)
+- [x] `tools/make-wordlists.wls` writes `symbols.txt` (from `Names["System`*"]`)
       and `named_chars.txt` (from `UnicodeCharacters.tr`). Run it at install
       time. Commit a generated copy as a fallback and record the kernel version
       in its header.
 - [ ] Later: `options.tsv` (from `Options[sym]` for each System symbol), so that
       `Plot[f, {x,0,1}, Plot<TAB>` offers `PlotRange`, `PlotStyle`, … first. The
-      filter finds the innermost open `head[`.
+      filter finds the innermost open `head[`. **Not done in Phase 2:** readline
+      sorts the matches itself, so "first" can't be had; the only gain would be
+      hiding non-options, which also hides symbols you may want. Option names
+      are System symbols, so they already complete.
 
 ### 3.4 User-defined symbols (decided: kernel hook, option 2)
 
