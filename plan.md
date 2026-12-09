@@ -46,7 +46,7 @@ Leave `~/.Wolfram/mma_words` alone; it is only a fallback.
 **Progress:**
 
 - [x] Review and plan (merged to `main`)
-- [ ] Phase 1: cleanup release (`v0.1.0`), branch `cleanup`
+- [x] Phase 1: cleanup release (`v0.1.0`), branch `cleanup`
 - [ ] Phase 2: completion, flags, Python filter (`v0.2.0`), branch `completion`
 - [ ] Phase 3: color within rlwrap (`v0.3.0`), branch `color`
 - [ ] (deferred) Phase 4: prompt_toolkit front end
@@ -218,51 +218,70 @@ Branch `cleanup`; then merge and tag `v0.1.0`.
 
 ### Script
 
-- [ ] Quote the help heredoc (`<<'EOF'`). Fixes B1.
-- [ ] Switch the shebang to `#!/usr/bin/env bash` (decided). Build the kernel
+- [x] Quote the help heredoc (`<<'EOF'`). Fixes B1.
+- [x] Switch the shebang to `#!/usr/bin/env bash` (decided). Build the kernel
       argv in an array (`args+=("$1")`; `exec rlwrap "${rl[@]}" "$kernel"
       "${args[@]}"`), without `eval`. Fixes B2. Stay within bash 3.2 features
       (no associative arrays, no `${var,,}`), so macOS's system bash still
       works.
-- [ ] Add `--dry-run`, which prints the full command (one shell-quoted argument
+- [x] Add `--dry-run`, which prints the full command (one shell-quoted argument
       per line) and exits. This is useful for docs, debugging and tests.
-- [ ] Find the kernel in this order: `--kernel PATH`, then `$MMATH_KERNEL`, then
+- [x] Find the kernel in this order: `--kernel PATH`, then `$MMATH_KERNEL`, then
       `math` on `PATH`, then `wolfram`. Give a clear error if none is found.
       Fixes B8.
-- [ ] Find the word list in this order: `$MMATH_DATA_DIR`, then the script's own
+- [x] Find the word list in this order: `$MMATH_DATA_DIR`, then the script's own
       directory, then `${XDG_DATA_HOME:-~/.local/share}/mmath`, then
       `~/.Wolfram/mma_words` (the old location). Warn once if none is found.
-- [ ] Run rlwrap with `-C mmath -H ~/.mmath_history` (decided). Fixes B6: the
+- [x] Run rlwrap with `-C mmath -H ~/.mmath_history` (decided). Fixes B6: the
       history file no longer depends on the kernel's name, and `$if mmath`
       works in `~/.inputrc`. On first run, if `~/.mmath_history` doesn't exist,
       copy `~/.math_history` to it. Copy rather than move, so the old file
       stays as a backup.
-- [ ] Check for `rlwrap` and `fzf` at startup. If `fzf` is missing, skip the
+- [x] Check for `rlwrap` and `fzf` at startup. If `fzf` is missing, skip the
       hotkey instead of failing.
-- [ ] Add `--version` and a `VERSION` variable.
-- [ ] Remove `-rawterm` from `MK_OPTS`, since it is always added.
+- [x] Add `--version` and a `VERSION` variable.
+- [x] Remove `-rawterm` from `MK_OPTS`, since it is always added.
 
 ### Docs
 
-- [ ] Correct the `--no-r` description (B3).
-- [ ] Rewrite the README for users (outline below). Move installer trivia, the
+- [x] Correct the `--no-r` description (B3).
+- [x] Rewrite the README for users (outline below). Move installer trivia, the
       `/usr/share` edits and the Perl `split_off_last_word` story into
       `development_notes.md`.
-- [ ] Replace the pasted "Usage" block with "run `mmath --help`" plus a short
+- [x] Replace the pasted "Usage" block with "run `mmath --help`" plus a short
       list of examples, so the two can't drift apart again.
-- [ ] Fix the "Bugs" section: issue #211 is fixed in rlwrap 0.48. State which
+- [x] Fix the "Bugs" section: issue #211 is fixed in rlwrap 0.48. State which
       setups are affected.
-- [ ] Explain the history file location (B6).
-- [ ] Add an MIT LICENSE (decided).
+- [x] Explain the history file location (B6).
+- [x] Add an MIT LICENSE (decided).
 
 ### Tooling
 
-- [ ] Add `install.sh` (or a `Makefile` with `PREFIX ?= ~/.local`). It copies the
+- [x] Add `install.sh` (or a `Makefile` with `PREFIX ?= ~/.local`). It copies the
       script and data files, and later the filter. Fixes B9.
-- [ ] Add `test/args.sh`, which runs `mmath --dry-run` with tricky arguments
+- [x] Add `test/args.sh`, which runs `mmath --dry-run` with tricky arguments
       (`-run 'Print["a, b"]'`, `$`, backticks, `-initfile=foo.m`) and compares
       the argv. It doesn't need the kernel.
-- [ ] Run `shellcheck` (not installed here: `sudo dnf install ShellCheck`).
+- [x] Run `shellcheck` (now installed).
+
+### Phase 1 notes (done 2026-12-08)
+
+- The word list is also looked up in `../share/mmath` relative to the script
+  (after the script's own directory). This makes any `PREFIX` work without
+  editing paths.
+- `--dry-run` doesn't require rlwrap to be installed and has no side effects
+  (no history copy), so `test/args.sh` runs anywhere.
+- `-rawterm` given by the user is accepted silently (it's always added).
+- `install.sh` warns when another `mmath` comes first on `PATH`, and has
+  `--uninstall`.
+- ShellCheck 0.10 is now installed; all scripts are clean. `test/args.sh`
+  (43 checks) also passes under bash 3.2.57, run with podman's
+  `docker.io/library/bash:3.2` image.
+- Checked on rlwrap 0.47.1: `$if mmath` blocks in `~/.inputrc` work; the stock
+  `handle_hotkeys` fzf search crashes with `-c` (#211) and works with `--no-c`.
+  The stock filter also prints `grep: ~/.inputrc: No such file` when there is
+  no `~/.inputrc`; Phase 2's own filter removes both problems.
+- `old/` (untracked old copies of the script) was left alone.
 
 ### Proposed README outline
 
