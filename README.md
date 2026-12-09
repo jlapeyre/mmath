@@ -3,8 +3,9 @@
 An interactive terminal for Mathematica's kernel: line editing, persistent
 history, TAB completion that knows where you are (Mathematica names,
 `\[named characters]`, names you define, file names inside strings), fuzzy
-history search with fzf, and a colored prompt. It runs the `math` kernel
-under [rlwrap](https://github.com/hanslub42/rlwrap).
+history search with fzf, and color (the prompt, the output, and your input
+once you press Enter). It runs the `math` kernel under
+[rlwrap](https://github.com/hanslub42/rlwrap).
 
 If Wolfram Language is installed, `math` is probably already on your PATH, and
 it is Wolfram's own kernel. This is a different program that runs it, so it is
@@ -18,8 +19,9 @@ You need:
 * [rlwrap](https://github.com/hanslub42/rlwrap) (`dnf install rlwrap`,
   `apt install rlwrap`, `brew install rlwrap`)
 * bash (3.2 or later; macOS's `/bin/bash` is fine)
-* python3, for the completion described below and for fzf search.
-  Without it, TAB completes only from a fixed list of names.
+* python3, for the completion and color described below and for fzf search.
+  Without it, TAB completes only from a fixed list of names, and only the
+  prompt is colored.
 * optional: [fzf](https://github.com/junegunn/fzf), for fuzzy history search
 
 Then:
@@ -68,6 +70,14 @@ press Enter, as can names from packages you load and names defined in your
 time you run mmath, it copies your old history from `~/.math_history` (which
 it leaves in place).
 
+**Color.** The `Out[n]=` labels take the prompt's color, so outputs are easy
+to find when you scroll back. In the output, Mathematica's own names,
+numbers and message names (`Power::infy:`) are colored; output from `Print`
+is left alone. The line you typed is colored too, once you press Enter:
+readline can't color text while you are typing it. Color is on when mmath
+runs in a terminal; `--color=never` or the `NO_COLOR` environment variable
+turns it off.
+
 ## Options
 
 Run `mmath --help` for the full list. In short:
@@ -75,6 +85,7 @@ Run `mmath --help` for the full list. In short:
 | Option                       | Does                                                                                           |
 | ---------------------------- | ---------------------------------------------------------------------------------------------- |
 | `-p`, `--prompt-color COLOR` | Prompt color (default `Cyan`; capitalized is bold; or an ANSI code like `'1;31'`)              |
+| `--color[=WHEN]`             | Color output and input: `auto` (in a terminal, unless `NO_COLOR` is set), `always` or `never`  |
 | `--no-symbol-completion`     | Don't complete Mathematica names or named characters                                           |
 | `--no-file-completion`       | Don't complete file names inside strings                                                       |
 | `--no-session-completion`    | Don't complete names defined in the session (and don't load the kernel hook that exports them) |
@@ -109,6 +120,8 @@ is accepted and ignored. They will be removed in a later release.
 | ---------------- | -------------------------------------------------------------------------------------------------- |
 | `MMATH_KERNEL`   | Kernel to run if `--kernel` isn't given. Otherwise mmath runs `math` from your PATH, or `wolfram`. |
 | `MMATH_DATA_DIR` | Where to look first for mmath's data (`symbols.txt` and the rest).                                 |
+| `MMATH_COLORS`   | Colors to use instead of the defaults; see below.                                                  |
+| `NO_COLOR`       | If set (and not empty), don't color, as with `--color=never`.                                      |
 
 On macOS the kernel is usually not on your PATH. Set `MMATH_KERNEL` to the
 kernel inside the app bundle, for example
@@ -124,6 +137,25 @@ $if mmath
 set show-all-if-ambiguous off
 $endif
 ```
+
+**Colors** are set with `MMATH_COLORS`, a list of `kind=code` items
+separated by colons, where the code is an ANSI color code (as in `LS_COLORS`;
+`1;` makes it bold). An empty code turns that kind off. For example:
+
+```sh
+export MMATH_COLORS='builtin=1;34:number=:comment=2'
+```
+
+| Kind       | What                                            | Default           |
+| ---------- | ----------------------------------------------- | ----------------- |
+| `builtin`  | Mathematica's own names                         | `34` (blue)       |
+| `number`   | Numbers                                         | `35` (magenta)    |
+| `string`   | Strings (in your input)                         | `32` (green)      |
+| `comment`  | Comments (in your input)                        | `90` (gray)       |
+| `pattern`  | Patterns and slots: `x_`, `_Integer`, `#1`, `&` | `36` (cyan)       |
+| `operator` | Operators and brackets                          | none              |
+| `message`  | Message names, `Power::infy:`                   | `1;31` (bold red) |
+| `out`      | The `Out[n]=` label                             | the prompt color  |
 
 **Faster startup.** The kernel may check online for data updates before it
 shows the first prompt, which can take a minute or more. To turn this off, put
@@ -146,7 +178,9 @@ installed in `~/.local/share/mmath/`:
   every TAB press (with the current line) and every Ctrl-R. It decides what to
   complete from the text before the cursor, and runs fzf for Ctrl-R. It also
   sets readline's word boundaries to suit Mathematica, so that `x//Simp`,
-  `$Vers` and file names with `/`, `.` or `-` complete as one word.
+  `$Vers` and file names with `/`, `.` or `-` complete as one word. rlwrap
+  also passes it the kernel's output, and your input line as the terminal
+  echoes it, which it colors before they are shown.
 * **`session.wl`**, which mmath loads into the kernel at startup
   (`-run 'Get[...]'`). After each evaluation it writes the names you have
   defined to a file in a temporary directory for the session, if they
@@ -167,6 +201,8 @@ MMATH_RLWRAP_FILTERDIR=/usr/share/rlwrap/filters
 MMATH_DATA_DIR=/home/you/.local/share/mmath
 MMATH_COMPLETE=symbols,files,session
 MMATH_FZF=/usr/bin/fzf
+MMATH_COLOR=1
+MMATH_PROMPT_COLOR=Cyan
 MMATH_SESSION_DIR=/run/user/1000/mmath.XXXXXX
 rlwrap
 -C
@@ -203,10 +239,14 @@ exits.
 | `--extra-char-after-completion=`      | Don't add a space after a completed name                                                    |
 | `-run '...session.wl...'`             | Load the hook that exports your names                                                       |
 
-To pass more options to rlwrap, use `--rlwrap-opts`, for example
-`mmath --rlwrap-opts '-m -M .wl'` to edit long input in your `$EDITOR` with
-Ctrl-^ (see `man rlwrap`). The options are split at spaces; quotes inside
-them aren't supported.
+To pass more options to rlwrap, use `--rlwrap-opts`. The options are split at
+spaces; quotes inside them aren't supported. For example,
+`mmath --rlwrap-opts '-m -M .wl'` lets you press Ctrl-^ to edit the current
+input in your editor (`$RLWRAP_EDITOR`, else `$EDITOR`), in a file ending in
+`.wl` so that the editor highlights it. The kernel then reads the text line by
+line, as if you had typed it: an expression continues onto the next line only
+while it is incomplete. With `-m`, typing ` \ ` (space, backslash, space)
+also stands for a line break; see `man rlwrap`.
 
 ## Troubleshooting and known issues
 
@@ -223,6 +263,11 @@ them aren't supported.
   ([rlwrap issue #211](https://github.com/hanslub42/rlwrap/issues/211)) no
   longer affects mmath, which uses neither rlwrap's `-c` nor its stock
   `handle_hotkeys` filter.
+* **Colors in the output are a best guess.** The kernel prints strings
+  without quotes, so a word in a string that is also a Mathematica name is
+  colored like one. In 2D output a number or name split across lines may be
+  colored in part. For exact colors, put `$PrePrint = InputForm;` in your
+  `init.m`: each output is then printed on one line, as input.
 * **macOS** should work (the script sticks to bash 3.2), but is untested.
 * **Slow startup**: see "Faster startup" above.
 
