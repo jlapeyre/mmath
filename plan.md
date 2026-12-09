@@ -54,6 +54,9 @@ Leave `~/.Wolfram/mma_words` alone; it is only a fallback.
 - **Phases 1–3 are done (2026-12-08).** At the user's request, `main` and
   the tags `v0.1.0`–`v0.3.0` were then pushed to GitHub, and the merged
   branches deleted.
+- [x] `v0.3.1` (2026-12-08): the README features syntax highlighting, with a
+      screenshot made by `tools/screenshot.py`; review fixes to the README.
+      The first release published on GitHub.
 - [ ] (deferred) Phase 4: prompt_toolkit front end
 
 Update this checklist, and the boxes in each phase section, as work lands.

@@ -11,7 +11,7 @@
 #
 # SPDX-License-Identifier: MIT
 
-VERSION=0.3.0
+VERSION=0.3.1
 
 PROMPT_COLOR=Cyan
 PROMPT_COLOR_SET=0
@@ -47,12 +47,12 @@ Line editing and history work as in bash (Up/Down). TAB completes
 Mathematica names, \[named characters], names you define, and file names
 inside "strings". Ctrl-R searches your history with fzf (or with readline's
 own search if fzf isn't installed). Output and your input (once you press
-Enter) are colored.
+Enter) get syntax highlighting.
 
 Options:
   -p, --prompt-color COLOR   Color of the In[n]:= prompt (default: Cyan).
                              Capitalized = bold; or an ANSI spec like '1;31'.
-      --color[=WHEN]         Color output and input: auto (the default: if
+      --color[=WHEN]         Syntax highlighting: auto (the default: if
                              output is a terminal and NO_COLOR isn't set),
                              always, or never.
       --no-symbol-completion Don't complete Mathematica names.
@@ -371,11 +371,12 @@ FILTER=0
 if [ -n "$DATA_DIR" ] && [ -r "$DATA_DIR/filters/mmath_filter" ]; then
     RLWRAP_PY_DIR=$(find_rlwrap_filter_dir)
     if ! type -P python3 >/dev/null; then
-        warn "python3 not found, so completion is basic and Ctrl-R uses" \
-             "readline's own search."
+        warn "python3 not found, so there is no syntax highlighting," \
+             "completion is basic, and Ctrl-R uses readline's own search."
     elif [ -z "$RLWRAP_PY_DIR" ]; then
-        warn "rlwrap's rlwrapfilter.py not found, so completion is basic" \
-             "and Ctrl-R uses readline's own search."
+        warn "rlwrap's rlwrapfilter.py not found, so there is no syntax" \
+             "highlighting, completion is basic, and Ctrl-R uses readline's" \
+             "own search."
     else
         FILTER=1
     fi
