@@ -2,130 +2,77 @@
 #
 # mmath: an interactive terminal for the Mathematica kernel.
 #
-# Runs the kernel (math) under rlwrap, which adds line editing, history and
-# TAB completion. Run `mmath --help` for usage, and see README.md.
+# Runs the kernel (math) under rlwrap, with mmath's own rlwrap filter for
+# context-aware completion and fzf history search. Run `mmath --help` for
+# usage, and see README.md.
 #
 # This script must keep working with bash 3.2 (macOS's /bin/bash): no
 # associative arrays, no ${var,,}, no `mapfile`.
 #
 # SPDX-License-Identifier: MIT
 
-VERSION=0.1.0
+VERSION=0.2.0
 
 PROMPT_COLOR=Cyan
-USE_C=1
-USE_R=1
-USE_Z=1
-USE_F=1
+COMPLETE_SYMBOLS=1
+COMPLETE_FILES=1
+COMPLETE_SESSION=1
+USE_FZF=1
 DRY_RUN=0
 KERNEL=
-HISTORY_FILE=$HOME/.mmath_history
+DEFAULT_HISTORY_FILE=$HOME/.mmath_history
+HISTORY_FILE=$DEFAULT_HISTORY_FILE
 OLD_HISTORY_FILE=$HOME/.math_history
 HISTORY_SIZE=10000
-WORD_FILE_NAME=mma_words
+EXTRA_RLWRAP_OPTS=()
+SESSION_DIR=
 
-# Kernel options that mmath passes through. Those marked ":arg" take a value.
-# -rawterm is always added, so it isn't listed.
-MK_OPTS="
--activate:arg
--licenseid
--licenseinfo
--lmverbose
--pwfile:arg
--initfile:arg
--noinit
--run:arg
--script:arg
--noprompt
--wstp
--machineid
--machineinfo
--version
-"
+# Kernel options that take a value.
+KERNEL_OPTS_WITH_ARG=" -activate -pwfile -initfile -run -script "
+# Kernel options that don't start an interactive session. With these, mmath
+# runs the kernel directly, without rlwrap.
+KERNEL_BATCH_OPTS=" -script -version -licenseid -licenseinfo -machineid -machineinfo -activate -wstp "
+# Other kernel options mmath knows about.
+KERNEL_OTHER_OPTS=" -lmverbose -noinit -noprompt "
 
 print_help() {
     cat <<'EOF'
 mmath: an interactive terminal for the Mathematica kernel
 
-Usage: mmath [options] [kernel options]
+Usage: mmath [options] [kernel options] [-- kernel args]
 
-Runs the Mathematica kernel (math) under rlwrap, which adds line editing,
-persistent history (~/.mmath_history), TAB completion of Mathematica names
-and file names, and a colored prompt.
+Line editing and history work as in bash (Up/Down). TAB completes
+Mathematica names, \[named characters], names you define, and file names
+inside "strings". Ctrl-R searches your history with fzf (or with readline's
+own search if fzf isn't installed).
 
 Options:
-  -p, --prompt-color COLOR
-      Color of the In[n]:= prompt (default: Cyan). A capitalized name is
-      bold. Names: black, red, green, yellow, blue, cyan, purple, white.
-      An ANSI color spec also works, e.g. -p '1;31' for bold red.
+  -p, --prompt-color COLOR   Color of the In[n]:= prompt (default: Cyan).
+                             Capitalized = bold; or an ANSI spec like '1;31'.
+      --no-symbol-completion Don't complete Mathematica names.
+      --no-file-completion   Don't complete file names inside strings.
+      --no-session-completion
+                             Don't complete names defined in this session.
+      --no-fzf               Keep readline's own Ctrl-R search instead of fzf.
+      --kernel PATH          Kernel to run (default: $MMATH_KERNEL, else math).
+      --history-file FILE    (default: ~/.mmath_history)
+      --dry-run              Print the command mmath would run, and exit.
+      --rlwrap-opts OPTS     Extra rlwrap options (advanced; see README).
+  -h, --help                 Show this help and exit.
+      --version              Show mmath's version and exit.
 
-  --kernel PATH
-      Kernel to run. Default: $MMATH_KERNEL if set, else math on your PATH,
-      else wolfram on your PATH.
-
-  --no-f
-      Don't complete Mathematica names with TAB.
-
-  --no-c
-      Don't complete file names with TAB.
-
-  --no-r
-      Don't add every word seen in input and output to the completion list.
-      (History is always kept.)
-
-  --no-z
-      Don't load rlwrap's handle_hotkeys filter (fzf history search). It is
-      also skipped when fzf isn't installed.
-
-  --dry-run
-      Print the command mmath would run, one argument per line, and exit.
-
-  -h, --help
-      Show this help and exit.
-
-  --version
-      Show mmath's version and exit.
-
-Kernel options (passed through to the kernel):
-
-  Licensing:
-    -activate ACTKEY       Activate Mathematica with a key and exit.
-    -licenseid             Show your $LicenseID and exit.
-    -licenseinfo           Show detailed license info and exit.
-    -lmverbose             Print info about MathLM communication.
-    -pwfile FILE           Use this password file.
-
-  Startup:
-    -initfile FILE         Run commands from FILE at startup.
-    -noinit                Don't load the standard init files.
-    -run CMD               Evaluate CMD at startup.
-
-  Execution mode:
-    -script FILE           Run FILE in batch mode.
-    -noprompt              Hide the In[n]:= prompts and the banner.
-    -wstp                  Communicate only via WSTP.
-
-  Information:
-    -machineid             Print $MachineID and exit.
-    -machineinfo           Print $MachineName and $MachineID, then exit.
-    -version               Print the kernel version and exit.
-
-  -rawterm is always added. Other kernel options are ignored with a warning.
-  Options that take a value also accept the form -initfile=FILE.
+Kernel options are passed through unchanged, e.g. -initfile FILE, -noinit,
+-run CMD; so is everything after --. Batch and info options (-script,
+-version, -licenseinfo, ...) run the kernel directly, without rlwrap.
 
 Environment:
   MMATH_KERNEL     Kernel to run, if --kernel isn't given.
-  MMATH_DATA_DIR   Directory holding the word list (mma_words).
+  MMATH_DATA_DIR   Directory holding mmath's data (symbols.txt, ...).
 
 Examples:
-  mmath -p yellow -initfile foo.m
-      Yellow prompt; run foo.m at startup.
-
   mmath -run 'Print["Hello, world!"]'
-      Evaluate a command at startup.
-
+  mmath -p yellow -initfile foo.m
   mmath --dry-run
-      Show the rlwrap command line.
 EOF
 }
 
@@ -148,18 +95,28 @@ shquote() {
     esac
 }
 
+# The directory part of a path (like dirname, without running a program).
+dir_of() {
+    local d
+    case $1 in
+        */*) d=${1%/*} ;;
+        *) d=. ;;
+    esac
+    printf '%s\n' "${d:-/}"
+}
+
 # The directory this script lives in, following symlinks.
 script_dir() {
     local src=${BASH_SOURCE[0]} dir
     while [ -L "$src" ]; do
-        dir=$(cd -P "$(dirname "$src")" && pwd)
+        dir=$(cd -P "$(dir_of "$src")" && pwd)
         src=$(readlink "$src")
         case $src in
             /*) ;;
             *) src=$dir/$src ;;
         esac
     done
-    cd -P "$(dirname "$src")" && pwd
+    cd -P "$(dir_of "$src")" && pwd
 }
 
 # Print the path of the kernel to run, or exit with an error.
@@ -182,38 +139,82 @@ find_kernel() {
     printf '%s\n' "$k"
 }
 
-# Print the path of the completion word list, or nothing if there is none.
-find_word_file() {
+# Print mmath's data directory (the one holding symbols.txt), if any.
+find_data_dir() {
     local here d
     here=$(script_dir)
     for d in ${MMATH_DATA_DIR:+"$MMATH_DATA_DIR"} \
-             "$here" \
+             "$here/share" \
              "$here/../share/mmath" \
-             "${XDG_DATA_HOME:-$HOME/.local/share}/mmath" \
-             "$HOME/.Wolfram"; do
-        if [ -r "$d/$WORD_FILE_NAME" ]; then
-            d=$(cd -P "$d" && pwd)
-            printf '%s\n' "$d/$WORD_FILE_NAME"
+             "${XDG_DATA_HOME:-$HOME/.local/share}/mmath"; do
+        if [ -r "$d/symbols.txt" ]; then
+            (cd -P "$d" && pwd)
             return
         fi
     done
 }
 
-# Is $1 a kernel option we pass through? Sets OPT_NEEDS_ARG.
-is_kernel_opt() {
-    local def
-    for def in $MK_OPTS; do
-        if [ "$1" = "${def%%:*}" ]; then
-            OPT_NEEDS_ARG=0
-            [ "${def#*:}" = arg ] && OPT_NEEDS_ARG=1
-            return 0
+# Print the directory holding rlwrap's Python filter module, if any.
+find_rlwrap_filter_dir() {
+    local rl d
+    rl=$(type -P rlwrap) || return
+    for d in "$(dir_of "$rl")/../share/rlwrap/filters" \
+             /usr/share/rlwrap/filters \
+             /usr/local/share/rlwrap/filters \
+             /opt/homebrew/share/rlwrap/filters; do
+        if [ -r "$d/rlwrapfilter.py" ]; then
+            (cd -P "$d" && pwd)
+            return
         fi
     done
+}
+
+is_in() {  # is_in WORD " LIST ": is WORD one of the words in LIST?
+    case $2 in
+        *" $1 "*) return 0 ;;
+    esac
     return 1
+}
+
+# Quote a string for Wolfram Language: "..." with \ and " escaped.
+wl_string() {
+    local s=$1 bs=\\ q='"'
+    s=${s//"$bs"/"$bs$bs"}
+    s=${s//"$q"/"$bs$q"}
+    printf '"%s"\n' "$s"
+}
+
+# Write the readline init file for this session: mmath's settings, then the
+# user's own file (so the user's settings win), then the fzf key binding.
+write_inputrc() {
+    local user_rc=
+    if [ -n "${INPUTRC:-}" ] && [ -r "$INPUTRC" ]; then
+        user_rc=$INPUTRC
+    elif [ -r "$HOME/.inputrc" ]; then
+        user_rc=$HOME/.inputrc
+    elif [ -r /etc/inputrc ]; then
+        user_rc=/etc/inputrc
+    fi
+    # shellcheck disable=SC2016  # $include is readline syntax
+    {
+        printf '# Written by mmath for this session.\n'
+        printf '$include %s\n' "$DATA_DIR/mmath.inputrc"
+        [ -n "$user_rc" ] && printf '$include %s\n' "$user_rc"
+        [ "$USE_FZF" = 1 ] && printf '"\\C-r": rlwrap-hotkey\n'
+    } > "$1"
+}
+
+cleanup() {
+    [ -n "$SESSION_DIR" ] && rm -rf "$SESSION_DIR"
+}
+
+needs_value() {  # needs_value OPTION ARGC
+    [ "$2" -gt 1 ] || die "option $1 needs a value"
 }
 
 # Parse the command line.
 MATH_ARGS=()
+UNKNOWN=()
 while [ $# -gt 0 ]; do
     case $1 in
         -h|--help)
@@ -224,54 +225,105 @@ while [ $# -gt 0 ]; do
             printf 'mmath %s\n' "$VERSION"
             exit 0
             ;;
-        -p|--prompt-color)
-            [ $# -gt 1 ] || die "option $1 needs a value"
+        -p|--prompt-color|--prompt-colour)
+            needs_value "$1" $#
             shift
             PROMPT_COLOR=$1
             ;;
-        --prompt-color=*)
+        --prompt-color=*|--prompt-colour=*)
             PROMPT_COLOR=${1#*=}
             ;;
         --kernel)
-            [ $# -gt 1 ] || die "option $1 needs a value"
+            needs_value "$1" $#
             shift
             KERNEL=$1
             ;;
         --kernel=*)
             KERNEL=${1#*=}
             ;;
+        --history-file)
+            needs_value "$1" $#
+            shift
+            HISTORY_FILE=$1
+            ;;
+        --history-file=*)
+            HISTORY_FILE=${1#*=}
+            ;;
+        --rlwrap-opts)
+            needs_value "$1" $#
+            shift
+            read -r -a opts <<< "$1"
+            EXTRA_RLWRAP_OPTS+=("${opts[@]}")
+            ;;
+        --rlwrap-opts=*)
+            read -r -a opts <<< "${1#*=}"
+            EXTRA_RLWRAP_OPTS+=("${opts[@]}")
+            ;;
         --dry-run) DRY_RUN=1 ;;
-        --no-c) USE_C=0 ;;
-        --no-r) USE_R=0 ;;
-        --no-z) USE_Z=0 ;;
-        --no-f) USE_F=0 ;;
+        --no-symbol-completion|--no-f) COMPLETE_SYMBOLS=0 ;;
+        --no-file-completion|--no-c) COMPLETE_FILES=0 ;;
+        --no-session-completion) COMPLETE_SESSION=0 ;;
+        --no-fzf|--no-z) USE_FZF=0 ;;
+        --no-r) ;;  # rlwrap's -r is no longer used; accepted for now
+        --)
+            shift
+            MATH_ARGS+=("$@")
+            break
+            ;;
+        --*)
+            die "unknown option '$1' (see mmath --help)"
+            ;;
         -rawterm) ;;  # always added
         -*=*)
-            if is_kernel_opt "${1%%=*}" && [ "$OPT_NEEDS_ARG" = 1 ]; then
+            if is_in "${1%%=*}" "$KERNEL_OPTS_WITH_ARG"; then
                 MATH_ARGS+=("${1%%=*}" "${1#*=}")
             else
-                warn "warning: option '$1' is not recognized, ignored."
+                MATH_ARGS+=("$1")
+                UNKNOWN+=("$1")
+            fi
+            ;;
+        -*)
+            if is_in "$1" "$KERNEL_OPTS_WITH_ARG"; then
+                needs_value "$1" $#
+                MATH_ARGS+=("$1" "$2")
+                shift
+            else
+                MATH_ARGS+=("$1")
+                is_in "$1" "$KERNEL_BATCH_OPTS$KERNEL_OTHER_OPTS" ||
+                    UNKNOWN+=("$1")
             fi
             ;;
         *)
-            if is_kernel_opt "$1"; then
-                if [ "$OPT_NEEDS_ARG" = 1 ]; then
-                    [ $# -gt 1 ] || die "option $1 needs a value"
-                    MATH_ARGS+=("$1" "$2")
-                    shift
-                else
-                    MATH_ARGS+=("$1")
-                fi
-            else
-                warn "warning: argument '$1' is not recognized, ignored."
-            fi
+            MATH_ARGS+=("$1")
+            UNKNOWN+=("$1")
             ;;
     esac
     shift
 done
 
+if [ ${#UNKNOWN[@]} -gt 0 ]; then
+    warn "note: passing ${UNKNOWN[*]} to the kernel"
+fi
+
 [ -n "$KERNEL" ] || KERNEL=${MMATH_KERNEL:-}
 KERNEL_PATH=$(find_kernel) || exit 1
+
+# Batch and info options: run the kernel directly.
+BATCH=0
+for a in "${MATH_ARGS[@]}"; do
+    is_in "$a" "$KERNEL_BATCH_OPTS" && BATCH=1
+done
+
+if [ "$BATCH" = 1 ]; then
+    CMD=("$KERNEL_PATH" "${MATH_ARGS[@]}")
+    if [ "$DRY_RUN" = 1 ]; then
+        for a in "${CMD[@]}"; do
+            shquote "$a"
+        done
+        exit 0
+    fi
+    exec "${CMD[@]}"
+fi
 
 if [ "$DRY_RUN" = 0 ]; then
     type -P rlwrap >/dev/null ||
@@ -279,31 +331,108 @@ if [ "$DRY_RUN" = 0 ]; then
             "(e.g. dnf, apt or brew install rlwrap)."
 fi
 
-# fzf history search needs fzf.
-if [ "$USE_Z" = 1 ] && ! type -P fzf >/dev/null; then
-    USE_Z=0
+DATA_DIR=$(find_data_dir)
+FZF=
+if [ "$USE_FZF" = 1 ]; then
+    FZF=$(type -P fzf) || USE_FZF=0
 fi
 
-if [ "$USE_F" = 1 ]; then
-    WORD_FILE=$(find_word_file)
-    if [ -z "$WORD_FILE" ]; then
-        warn "warning: word list '$WORD_FILE_NAME' not found; TAB won't complete" \
-             "Mathematica names. Run install.sh, or set MMATH_DATA_DIR."
-        USE_F=0
+# Use mmath's filter if it and what it needs are there.
+FILTER=0
+if [ -n "$DATA_DIR" ] && [ -r "$DATA_DIR/filters/mmath_filter" ]; then
+    RLWRAP_PY_DIR=$(find_rlwrap_filter_dir)
+    if ! type -P python3 >/dev/null; then
+        warn "python3 not found, so completion is basic and Ctrl-R uses" \
+             "readline's own search."
+    elif [ -z "$RLWRAP_PY_DIR" ]; then
+        warn "rlwrap's rlwrapfilter.py not found, so completion is basic" \
+             "and Ctrl-R uses readline's own search."
+    else
+        FILTER=1
     fi
 fi
+[ "$FILTER" = 1 ] || USE_FZF=0
 
-# Build the rlwrap options.
+# Word list for rlwrap. With the filter, it only turns completion on (the
+# filter supplies the candidates); without it, it is the completion list.
+WORD_FILE=
+if [ -n "$DATA_DIR" ]; then
+    WORD_FILE=$DATA_DIR/symbols.txt
+elif [ -r "$HOME/.Wolfram/mma_words" ]; then
+    WORD_FILE=$HOME/.Wolfram/mma_words  # old location, before 0.1
+    warn "mmath's data directory not found; using $WORD_FILE." \
+         "Run install.sh, or set MMATH_DATA_DIR."
+else
+    warn "mmath's data directory (with symbols.txt) not found; TAB won't" \
+         "complete Mathematica names. Run install.sh, or set MMATH_DATA_DIR."
+fi
+
+if [ "$FILTER" = 0 ]; then
+    COMPLETE_FILES=0
+    COMPLETE_SESSION=0
+fi
+
+# A directory for this session: the readline init file and the names the
+# kernel exports for completion. Removed when mmath exits.
+if [ -n "$DATA_DIR" ]; then
+    if [ "$DRY_RUN" = 1 ]; then
+        SESSION_DIR=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/mmath.XXXXXX
+    else
+        SESSION_DIR=$(mktemp -d "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/mmath.XXXXXX" 2>/dev/null) ||
+            SESSION_DIR=$(mktemp -d "${TMPDIR:-/tmp}/mmath.XXXXXX") ||
+            SESSION_DIR=
+        if [ -z "$SESSION_DIR" ]; then
+            warn "can't create a temporary directory; some features are off."
+        fi
+    fi
+fi
+[ -n "$SESSION_DIR" ] || COMPLETE_SESSION=0
+
+# Environment for rlwrap and the filter.
+ENV=()
+if [ -n "$SESSION_DIR" ]; then
+    ENV+=("INPUTRC=$SESSION_DIR/inputrc")
+fi
+if [ "$FILTER" = 1 ]; then
+    complete=
+    [ "$COMPLETE_SYMBOLS" = 1 ] && complete=$complete,symbols
+    [ "$COMPLETE_FILES" = 1 ] && complete=$complete,files
+    [ "$COMPLETE_SESSION" = 1 ] && complete=$complete,session
+    ENV+=("RLWRAP_FILTERDIR=$DATA_DIR/filters"
+          "MMATH_RLWRAP_FILTERDIR=$RLWRAP_PY_DIR"
+          "MMATH_DATA_DIR=$DATA_DIR"
+          "MMATH_COMPLETE=${complete#,}"
+          "MMATH_FZF=$FZF")
+fi
+if [ "$COMPLETE_SESSION" = 1 ]; then
+    ENV+=("MMATH_SESSION_DIR=$SESSION_DIR")
+fi
+
+# rlwrap options.
 RL=(-C mmath -H "$HISTORY_FILE" -s "$HISTORY_SIZE")
-[ "$USE_C" = 1 ] && RL+=(-c)
-[ "$USE_R" = 1 ] && RL+=(-r)
-[ "$USE_Z" = 1 ] && RL+=(-z handle_hotkeys)
-[ "$USE_F" = 1 ] && RL+=(-f "$WORD_FILE")
+[ "$FILTER" = 1 ] && RL+=(-z mmath_filter)
+if [ -n "$WORD_FILE" ] &&
+   { [ "$COMPLETE_SYMBOLS" = 1 ] || [ "$COMPLETE_FILES" = 1 ] ||
+     [ "$COMPLETE_SESSION" = 1 ]; }; then
+    RL+=(-f "$WORD_FILE")
+fi
 RL+=("-p$PROMPT_COLOR")
 # Don't add a space after a completed word.
 RL+=(--extra-char-after-completion=)
+RL+=("${EXTRA_RLWRAP_OPTS[@]}")
 
-CMD=(rlwrap "${RL[@]}" "$KERNEL_PATH" "${MATH_ARGS[@]}" -rawterm)
+# Kernel arguments: the hook that exports session names, then the user's.
+# The hook is loaded with only System` on $ContextPath, so that its own
+# names can't clash with the user's.
+KARGS=()
+if [ "$COMPLETE_SESSION" = 1 ]; then
+    KARGS+=(-run "Block[{\$ContextPath = {\"System\`\"}}, Get[$(wl_string "$DATA_DIR/session.wl")]]")
+fi
+KARGS+=("${MATH_ARGS[@]}" -rawterm)
+
+CMD=()
+[ ${#ENV[@]} -gt 0 ] && CMD+=(env "${ENV[@]}")
+CMD+=(rlwrap "${RL[@]}" "$KERNEL_PATH" "${KARGS[@]}")
 
 if [ "$DRY_RUN" = 1 ]; then
     for a in "${CMD[@]}"; do
@@ -314,9 +443,20 @@ fi
 
 # History used to live in ~/.math_history (rlwrap named it after the kernel).
 # Copy it once; the old file stays as a backup.
-if [ ! -e "$HISTORY_FILE" ] && [ -f "$OLD_HISTORY_FILE" ]; then
+if [ "$HISTORY_FILE" = "$DEFAULT_HISTORY_FILE" ] &&
+   [ ! -e "$HISTORY_FILE" ] && [ -f "$OLD_HISTORY_FILE" ]; then
     cp -p "$OLD_HISTORY_FILE" "$HISTORY_FILE" &&
         warn "copied your history from $OLD_HISTORY_FILE to $HISTORY_FILE"
 fi
 
+# Run rlwrap as a child (not exec), so that the session directory can be
+# removed afterwards.
+if [ -n "$SESSION_DIR" ]; then
+    trap cleanup EXIT
+    trap 'exit 129' HUP
+    trap 'exit 143' TERM
+    write_inputrc "$SESSION_DIR/inputrc"
+    "${CMD[@]}"
+    exit
+fi
 exec "${CMD[@]}"

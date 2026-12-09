@@ -1,0 +1,20 @@
+# Readline settings for mmath.
+#
+# mmath reads this file first, then your own ~/.inputrc (so your settings
+# win; put mmath-only settings in a `$if mmath` block), and then binds
+# Ctrl-R to fzf history search if fzf is installed.
+
+# Briefly show the matching [, ( or { when you type ], ) or }.
+set blink-matching-paren on
+
+# List the matches at the first TAB when there is more than one.
+set show-all-if-ambiguous on
+
+# In the list of matches, color the part you have typed.
+set colored-completion-prefix on
+
+# Mathematica names are case-sensitive.
+set completion-ignore-case off
+
+# Shift-Tab cycles backward through the matches.
+"\e[Z": menu-complete-backward
