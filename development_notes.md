@@ -36,6 +36,11 @@ installed, `../share/mmath` relative to itself.
   'cd /tmp && /src/test/args.sh'`. bash 3.2 and 5.2 differ in
   `${var//pattern/replacement}`: quote both the pattern and the replacement
   when they contain backslashes.
+* **Never run rlwrap itself with your real HOME in experiments.** Without
+  `-H`, rlwrap uses `~/.<command>_history` (e.g. `~/.math_history`) and, on
+  exit, writes it back cut to its default size of 300 entries. This happened
+  once on 2026-12-08 and `~/.math_history` had to be restored from the copy
+  in `~/.mmath_history`. Set `HOME` to a scratch directory, or pass `-H`.
 * To try mmath against the real kernel without touching your own history, run
   it with `HOME` set to a scratch directory that has a symlink `.Wolfram` to
   `~/.Wolfram` (the kernel needs its licensing files there), or pass
