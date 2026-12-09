@@ -1,6 +1,38 @@
+# Development notes
+
+Notes for working on mmath. User documentation is in [README.md](README.md);
+the improvement plan and its progress are in [plan.md](plan.md).
+
+## Testing
+
+* `test/args.sh` checks command-line handling through `mmath --dry-run`, with
+  a fake kernel. It needs neither Mathematica nor rlwrap.
+* Run `shellcheck mmath install.sh test/args.sh`.
+* mmath must keep working with bash 3.2 (macOS's `/bin/bash`). To test with
+  it: `podman run --rm -v "$PWD":/src:ro,Z docker.io/library/bash:3.2 bash -c
+  'cd /tmp && /src/test/args.sh'`.
+* To try mmath against the real kernel without touching your own history, run
+  it with `HOME` set to a scratch directory that has a symlink `.Wolfram` to
+  `~/.Wolfram` (the kernel needs its licensing files there). The `pexpect`
+  Python module is handy for scripting such sessions.
+
+## History file location
+
+Before v0.1.0, history went to `~/.math_history`. rlwrap names the history
+file after the wrapped command (`~/.<command>_history`), so it would have
+moved if the kernel were run as `wolfram`. mmath now passes `-C mmath -H
+~/.mmath_history`, and copies `~/.math_history` once on first run.
+
+## Kernel options
+
 Commandline flags to `math` are found [here](https://reference.wolfram.com/language/ref/program/wolfram.html)
 
-### Modification/configuration of `rlwrap`
+## Modification/configuration of `rlwrap` (historical)
+
+These edits to system files were undone when the rlwrap 0.47.1 package was
+installed (2026-01-21), and mmath doesn't depend on them. Editing files under
+`/usr/share` isn't a sustainable way to install anything; the plan is for
+mmath to ship its own rlwrap filter instead (plan.md, Phase 2).
 
 Edited the perl and python scripts (installed with `rlwrap` package) to use ctrl-g for
 fzf search rather than ctrl-f. Otherwise, forward-char would be clobbered.
@@ -29,9 +61,12 @@ You also need to change `~/.inputrc`. This is the config file for the readline l
 "\C-g": rlwrap-hotkey
 ```
 
-### A bug
+### A bug: rlwrap issue #211
 
-If I use fzf_history *and* the flag `-c` at the same time, then handle_hotkeys exits with an error.
+If I use fzf_history *and* the flag `-c` at the same time, then handle_hotkeys exits with an error
+("Unmatched [ in regex"). This is https://github.com/hanslub42/rlwrap/issues/211, closed on
+2025-10-25 and fixed in rlwrap 0.48. Checked again with the stock rlwrap 0.47.1 filter on
+2026-12-08: it still crashes with `-c`, and works with `--no-c`.
 I fix this bug by making the following edit in handle_hotkeys.
 This consists of editing a single line:
 `$break_chars = "(){}[],'+-=&^%$#@\";|\/.";`
