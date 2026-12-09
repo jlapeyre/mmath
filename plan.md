@@ -138,17 +138,17 @@ rlwrap -c -r -z handle_hotkeys -f ~/.Wolfram/mma_words -p'Cyan' -s 10000 \
 
 ### Bugs (all checked on this machine)
 
-| # | Problem | Evidence | Effect |
-|---|---------|----------|--------|
-| B1 | The help text is an unquoted heredoc (`<<EOF`), so the shell expands it. The backticks in `` `mmath` configures `rlwrap` `` are run as commands. `$LicenseID`, `$MachineID` and `$MachineName` become empty. | Run with `mmath` off `PATH`: `mmath: command not found`, then rlwrap's usage text, then `-licenseid  Show your  and exit.` | With `~/bin/mmath` on `PATH`, `mmath --help` starts **another mmath** inside a command substitution. The help text is wrong in any case. |
-| B2 | Kernel arguments are joined into one string and passed through `eval`. | Captured argv: `-run 'Print["Hello"]'` reaches the kernel as `Print[Hello]`. `-run 'x = $Version'` reaches it as `x = `. A backtick (context mark, e.g. `` a`b ``) causes a command substitution. | `-run` only works with the double escaping shown in the help example (`\\"`). Any `$` or backtick is corrupted. |
-| B3 | `--no-r` is described as "Do NOT enable write/read input history". In rlwrap, `-r` is `--remember`: *put all words seen on input and output on the completion list*. rlwrap always keeps history. | `man rlwrap` | Wrong docs. Also, `-r` is one reason completion is noisy (see C3). |
-| B4 | The edits to `/usr/share/rlwrap/filters/handle_hotkeys` (C-f→C-g, the `break_chars` fix) are gone. | `rpm -V rlwrap` is clean, and the file maps `'\C-f' => \&fzf_history` again. rlwrap 0.47.1 was installed 2026-01-21. | The C-g fzf search probably no longer works. The `-c` + `handle_hotkeys` crash (rlwrap issue #211, "Unmatched [ in regex") is probably back. **Editing system files is not a sustainable install method.** |
-| B5 | The `-c` flag changes word breaking: `/` and `.` stop being word breaks. In WL, `/` and `.` are parts of `//`, `/.`, `/@`, `.`. | Tested: with `-c`, `x//Simp<TAB>` completes nothing. Without `-c`, it gives `x//Simplify`. | Completion fails after the most common postfix and map operators. |
-| B6 | History goes to `~/.math_history`. The README says "I don't recall which code determines this". rlwrap names it `~/.<command>_history`, after the basename of the wrapped program. | `man rlwrap` (FILES); `~/.math_history` exists. | If `MATH_EXE` is changed to `wolfram`, history silently moves to `~/.wolfram_history`. |
-| B7 | Kernel options outside the allow-list are dropped with a warning. Non-interactive options (`-script`, `-version`, `-licenseinfo`, `-wstp`, …) still run under rlwrap, with `-rawterm` added. | Code | New or unlisted kernel options can't be used. Wrapping batch modes in rlwrap does nothing useful and can cause trouble. |
-| B8 | `MATH_EXE` and the word-list path are hard-coded. A missing word file gives only an rlwrap warning. | Code; tested `rlwrap -f /nonexistent` | Installing means editing the script. |
-| B9 | `~/bin/mmath` (installed) is older than the repo version (the help text differs). | `diff ~/bin/mmath mmath` | No install step keeps them in sync. |
+| #   | Problem                                                                                                                                                                                                      | Evidence                                                                                                                                                                                          | Effect                                                                                                                                                                                                     |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| B1  | The help text is an unquoted heredoc (`<<EOF`), so the shell expands it. The backticks in `` `mmath` configures `rlwrap` `` are run as commands. `$LicenseID`, `$MachineID` and `$MachineName` become empty. | Run with `mmath` off `PATH`: `mmath: command not found`, then rlwrap's usage text, then `-licenseid  Show your  and exit.`                                                                        | With `~/bin/mmath` on `PATH`, `mmath --help` starts **another mmath** inside a command substitution. The help text is wrong in any case.                                                                   |
+| B2  | Kernel arguments are joined into one string and passed through `eval`.                                                                                                                                       | Captured argv: `-run 'Print["Hello"]'` reaches the kernel as `Print[Hello]`. `-run 'x = $Version'` reaches it as `x = `. A backtick (context mark, e.g. `` a`b ``) causes a command substitution. | `-run` only works with the double escaping shown in the help example (`\\"`). Any `$` or backtick is corrupted.                                                                                            |
+| B3  | `--no-r` is described as "Do NOT enable write/read input history". In rlwrap, `-r` is `--remember`: *put all words seen on input and output on the completion list*. rlwrap always keeps history.            | `man rlwrap`                                                                                                                                                                                      | Wrong docs. Also, `-r` is one reason completion is noisy (see C3).                                                                                                                                         |
+| B4  | The edits to `/usr/share/rlwrap/filters/handle_hotkeys` (C-f→C-g, the `break_chars` fix) are gone.                                                                                                           | `rpm -V rlwrap` is clean, and the file maps `'\C-f' => \&fzf_history` again. rlwrap 0.47.1 was installed 2026-01-21.                                                                              | The C-g fzf search probably no longer works. The `-c` + `handle_hotkeys` crash (rlwrap issue #211, "Unmatched [ in regex") is probably back. **Editing system files is not a sustainable install method.** |
+| B5  | The `-c` flag changes word breaking: `/` and `.` stop being word breaks. In WL, `/` and `.` are parts of `//`, `/.`, `/@`, `.`.                                                                              | Tested: with `-c`, `x//Simp<TAB>` completes nothing. Without `-c`, it gives `x//Simplify`.                                                                                                        | Completion fails after the most common postfix and map operators.                                                                                                                                          |
+| B6  | History goes to `~/.math_history`. The README says "I don't recall which code determines this". rlwrap names it `~/.<command>_history`, after the basename of the wrapped program.                           | `man rlwrap` (FILES); `~/.math_history` exists.                                                                                                                                                   | If `MATH_EXE` is changed to `wolfram`, history silently moves to `~/.wolfram_history`.                                                                                                                     |
+| B7  | Kernel options outside the allow-list are dropped with a warning. Non-interactive options (`-script`, `-version`, `-licenseinfo`, `-wstp`, …) still run under rlwrap, with `-rawterm` added.                 | Code                                                                                                                                                                                              | New or unlisted kernel options can't be used. Wrapping batch modes in rlwrap does nothing useful and can cause trouble.                                                                                    |
+| B8  | `MATH_EXE` and the word-list path are hard-coded. A missing word file gives only an rlwrap warning.                                                                                                          | Code; tested `rlwrap -f /nonexistent`                                                                                                                                                             | Installing means editing the script.                                                                                                                                                                       |
+| B9  | `~/bin/mmath` (installed) is older than the repo version (the help text differs).                                                                                                                            | `diff ~/bin/mmath mmath`                                                                                                                                                                          | No install step keeps them in sync.                                                                                                                                                                        |
 
 ### The completion word list (`mma_words`)
 
@@ -406,14 +406,14 @@ Tested on rlwrap 0.47.1: the completion handler receives the whole line plus the
 prefix. A filter that counted unclosed `"` returned file candidates inside a
 string and symbol candidates outside one. Planned rules:
 
-| Context (from the line up to the cursor) | Candidates |
-|---|---|
-| Inside an open string `"...` | File names, relative to the kernel's cwd (`$filter->cwd`, read from `/proc`) |
-| Right after `\[` | Named characters only, e.g. `\[Alph` → `Alpha]` |
-| Starts with `$` | `$`-symbols only |
-| Contains `` ` `` | Context-qualified names |
-| Otherwise | System symbols + user symbols (3.3) |
-| Inside a comment `(* ...` | Nothing |
+| Context (from the line up to the cursor) | Candidates                                                                   |
+| ---------------------------------------- | ---------------------------------------------------------------------------- |
+| Inside an open string `"...`             | File names, relative to the kernel's cwd (`$filter->cwd`, read from `/proc`) |
+| Right after `\[`                         | Named characters only, e.g. `\[Alph` → `Alpha]`                              |
+| Starts with `$`                          | `$`-symbols only                                                             |
+| Contains `` ` ``                         | Context-qualified names                                                      |
+| Otherwise                                | System symbols + user symbols (3.3)                                          |
+| Inside a comment `(* ...`                | Nothing                                                                      |
 
 Then:
 
@@ -479,18 +479,18 @@ Options considered, cheapest first:
 
 ### 3.5 Flags: name them by feature
 
-| Today | Proposed | Notes |
-|---|---|---|
-| `--no-f` | `--no-symbol-completion` | |
-| `--no-c` | `--no-file-completion` | Now means "no file names inside strings" |
-| `--no-r` | removed (decided); accepted and ignored for one release | `-r` itself is dropped; 3.4 replaces it |
-| `--no-z` | `--no-fzf` | Or `--no-history-search` |
-| `-p`, `--prompt-color` | unchanged; also accept `--prompt-colour` | |
-| — | `--kernel PATH`, `--history-file FILE` | |
-| — | `--no-session-completion` | Turns off the kernel hook in 3.4 |
-| — | `--dry-run`, `--version` | (from Phase 1) |
-| — | `--rlwrap-opts 'OPTS'` | Escape hatch for passing raw rlwrap options |
-| — | `--` | Everything after it goes to the kernel unchanged |
+| Today                  | Proposed                                                | Notes                                            |
+| ---------------------- | ------------------------------------------------------- | ------------------------------------------------ |
+| `--no-f`               | `--no-symbol-completion`                                |                                                  |
+| `--no-c`               | `--no-file-completion`                                  | Now means "no file names inside strings"         |
+| `--no-r`               | removed (decided); accepted and ignored for one release | `-r` itself is dropped; 3.4 replaces it          |
+| `--no-z`               | `--no-fzf`                                              | Or `--no-history-search`                         |
+| `-p`, `--prompt-color` | unchanged; also accept `--prompt-colour`                |                                                  |
+| —                      | `--kernel PATH`, `--history-file FILE`                  |                                                  |
+| —                      | `--no-session-completion`                               | Turns off the kernel hook in 3.4                 |
+| —                      | `--dry-run`, `--version`                                | (from Phase 1)                                   |
+| —                      | `--rlwrap-opts 'OPTS'`                                  | Escape hatch for passing raw rlwrap options      |
+| —                      | `--`                                                    | Everything after it goes to the kernel unchanged |
 
 - Keep `--no-c/-f/-r/-z` as quiet, deprecated aliases for one release.
 - Pass unknown single-dash options to the kernel with a note, instead of
@@ -550,12 +550,12 @@ rlwrap and the Python filter from Phase 2.
 
 ### 4.1 What rlwrap can and can't do
 
-| Technique | Status |
-|---|---|
+| Technique                                                                     | Status                                                                                                                                                                                                                                                          |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Recolor the submitted line after Enter**, using the filter's `echo_handler` | **Tested**: rlwrap shows the handler's text in place of the line. The handler can run the line through Pygments (or simple regexes) and return ANSI-colored text. You type in plain text, and the line turns colored once submitted. Scrollback stays readable. |
-| **Color the output**, using `output_handler` | Doable: color `Out[n]=` like the prompt and messages (`Power::infy: ...`) in red/yellow. Output arrives in chunks, so this needs care; the API documents how. |
-| **Highlight in an external editor** with `-m -M .wl` | rlwrap's multi-line mode: Ctrl-^ opens the current input in `$RLWRAP_EDITOR`, in a temp file named `*.wl`. Vim and Emacs highlight it there. Good for long inputs. |
-| Live highlighting while typing | **Not possible.** readline has no hook for coloring the edit buffer (only `rl_redisplay_function`, which rlwrap doesn't expose), and rlwrap has no such feature. |
+| **Color the output**, using `output_handler`                                  | Doable: color `Out[n]=` like the prompt and messages (`Power::infy: ...`) in red/yellow. Output arrives in chunks, so this needs care; the API documents how.                                                                                                   |
+| **Highlight in an external editor** with `-m -M .wl`                          | rlwrap's multi-line mode: Ctrl-^ opens the current input in `$RLWRAP_EDITOR`, in a temp file named `*.wl`. Vim and Emacs highlight it there. Good for long inputs.                                                                                              |
+| Live highlighting while typing                                                | **Not possible.** readline has no hook for coloring the edit buffer (only `rl_redisplay_function`, which rlwrap doesn't expose), and rlwrap has no such feature.                                                                                                |
 
 ### 4.2 Output coloring: tasks
 
@@ -594,13 +594,13 @@ everyday cases.
 
 ### 5.1 Live highlighting needs another line editor. Options:
 
-| Option | Live highlighting | Completion | Kernel I/O | Effort | Notes |
-|---|---|---|---|---|---|
-| **A. Python prompt_toolkit + pexpect driving `math -rawterm`** | Yes (Pygments) | Full control, context-aware, menu | Native terminal output (2D OutputForm, messages, `In/Out`) | Medium | **Recommended.** All parts are installed here; Fedora packages: `python3-prompt-toolkit`, `python3-pygments`, `python3-pexpect`. |
-| B. prompt_toolkit + `wolframclient` (WSTP) | Yes | Full, can query the kernel directly | Expressions, not terminal text: `In/Out`, `Print` streaming and interrupts must be rebuilt | High | `wolframclient` 1.4 ships with Mathematica (`SystemFiles/Components/WolframClientForPython`). Better for a future rich client than for a terminal REPL. |
-| C. `jupyter console` + WolframLanguageForJupyter kernel | Probably (Pygments, if the kernel declares a lexer) | Depends on the kernel's `complete_request` support | Jupyter messages; graphics become images or placeholders | Low (no code) | Unverified. Worth a 30-minute try as a baseline. Heavy dependencies. |
-| D. Rust (reedline) or Julia (ReplMaker.jl + MathLink.jl) front end | Yes | Yes | WSTP or pty | High | Julia startup time makes it a poor fit as the default. |
-| E. Emacs comint (`wolfram-mode`, `xah-wolfram-mode`) | Yes | Yes | pty | — | Outside this project's scope; worth a README mention. |
+| Option                                                             | Live highlighting                                   | Completion                                         | Kernel I/O                                                                                 | Effort        | Notes                                                                                                                                                   |
+| ------------------------------------------------------------------ | --------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A. Python prompt_toolkit + pexpect driving `math -rawterm`**     | Yes (Pygments)                                      | Full control, context-aware, menu                  | Native terminal output (2D OutputForm, messages, `In/Out`)                                 | Medium        | **Recommended.** All parts are installed here; Fedora packages: `python3-prompt-toolkit`, `python3-pygments`, `python3-pexpect`.                        |
+| B. prompt_toolkit + `wolframclient` (WSTP)                         | Yes                                                 | Full, can query the kernel directly                | Expressions, not terminal text: `In/Out`, `Print` streaming and interrupts must be rebuilt | High          | `wolframclient` 1.4 ships with Mathematica (`SystemFiles/Components/WolframClientForPython`). Better for a future rich client than for a terminal REPL. |
+| C. `jupyter console` + WolframLanguageForJupyter kernel            | Probably (Pygments, if the kernel declares a lexer) | Depends on the kernel's `complete_request` support | Jupyter messages; graphics become images or placeholders                                   | Low (no code) | Unverified. Worth a 30-minute try as a baseline. Heavy dependencies.                                                                                    |
+| D. Rust (reedline) or Julia (ReplMaker.jl + MathLink.jl) front end | Yes                                                 | Yes                                                | WSTP or pty                                                                                | High          | Julia startup time makes it a poor fit as the default.                                                                                                  |
+| E. Emacs comint (`wolfram-mode`, `xah-wolfram-mode`)               | Yes                                                 | Yes                                                | pty                                                                                        | —             | Outside this project's scope; worth a README mention.                                                                                                   |
 
 Prior art:
 
