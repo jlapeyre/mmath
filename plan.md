@@ -18,25 +18,45 @@ pexpect 4.9, and fzf.
    choose candidates from context: symbols in code, file names inside strings,
    named characters after `\[`. I tested this on rlwrap 0.47.1 and it works
    (Phase 2).
-4. **Syntax highlighting while you type is not possible with readline or
-   rlwrap.** Two partial steps are possible: recolor the line after Enter
-   (tested, works) and color the output. Real highlighting needs a different
-   line editor. The best route is a small Python prompt_toolkit front end that
-   drives `math -rawterm` over a pty. Everything it needs is already installed
-   here (Phase 3–4).
+4. **Color without leaving rlwrap.** The same filter can color the output
+   (`Out[n]=`, messages, numbers, built-in names) and recolor your input line
+   after you press Enter (tested, works) (Phase 3).
+5. **Highlighting while you type is not possible with readline or rlwrap.** It
+   needs a different line editor. The best route is a small Python
+   prompt_toolkit front end that drives `math -rawterm` over a pty. Everything
+   it needs is already installed here (Phase 4).
+
+**Phases 1–3 stay with bash and rlwrap.** They also need `python3` for the
+filter; rlwrap ships the Python filter module, and it uses only the standard
+library. Pygments is optional, for nicer colors. Phase 4 is the only one that
+leaves rlwrap.
 
 Following the git conventions in `~/.claude/CLAUDE.md`: one branch per phase,
-small commits, a `--no-ff` merge to main, and a tagged release after Phases 1, 2
-and 4.
+small commits, a `--no-ff` merge to main, and a tagged release after each phase
+(`v0.1.0`, `v0.2.0`, …).
 
 ### Decisions so far
 
-- **The name stays `mmath`.** `math` collides twice: fish has a builtin
-  `math`, and `math` is already one of the names of Wolfram's kernel
-  executable. The front end gets its own name. Where the plan has a choice,
-  it follows this: `mmath` as the readline application name and the history
-  file name, and `MMATH_*` environment variables.
-- **The script moves to bash.** The shebang becomes `#!/usr/bin/env bash`.
+- **The name stays `mmath`.** README wording: if Wolfram Language is
+  installed, `math` is probably already on your PATH, and it is Wolfram's own
+  kernel. This is a different program that runs it, so it is called `mmath`.
+  (Don't mention fish's builtin `math` in the README.) `mmath` is also used as
+  the readline application name and in the history file name, and for the
+  `MMATH_*` environment variables.
+- **The script moves to bash**, and must still run with macOS's system bash 3.2
+  (Phase 1).
+- **History moves to `~/.mmath_history`**, copied once from `~/.math_history`,
+  and rlwrap runs with `-C mmath` (Phase 1).
+- **MIT license** (Phase 1).
+- **Install with `install.sh`**: the script goes to `~/.local/bin/mmath`, and
+  data and the filter go to `~/.local/share/mmath/`. `PREFIX` can be overridden
+  (Phase 1).
+- **Drop rlwrap's `-r`** (remember every word seen); it only adds noise
+  (Phase 2).
+- **Write the filter in Python**, not Perl (Phase 2).
+- **Rename the flags by feature**, and keep the old ones as aliases for one
+  release (Phase 2).
+- **Generate the word lists from the user's own kernel** (Phase 2).
 
 ---
 
@@ -145,14 +165,15 @@ Branch `cleanup`; then merge and tag `v0.1.0`.
       per line) and exits. This is useful for docs, debugging and tests.
 - [ ] Find the kernel in this order: `--kernel PATH`, then `$MMATH_KERNEL`, then
       `math` on `PATH`, then `wolfram`. Give a clear error if none is found.
-      Fixes B8. The script runs under bash and resolves the kernel itself, so
-      fish's builtin `math` never gets in the way.
+      Fixes B8.
 - [ ] Find the word list in this order: `$MMATH_DATA_DIR`, then the script's own
       directory, then `${XDG_DATA_HOME:-~/.local/share}/mmath`, then
       `~/.Wolfram/mma_words` (the old location). Warn once if none is found.
-- [ ] Pin the history file with `-H`, so changing the kernel path doesn't move
-      it. Fixes B6. Keep the name `~/.math_history` for now so no history is
-      lost. A rename can come in Phase 2 (see open questions).
+- [ ] Run rlwrap with `-C mmath -H ~/.mmath_history` (decided). Fixes B6: the
+      history file no longer depends on the kernel's name, and `$if mmath`
+      works in `~/.inputrc`. On first run, if `~/.mmath_history` doesn't exist,
+      copy `~/.math_history` to it. Copy rather than move, so the old file
+      stays as a backup.
 - [ ] Check for `rlwrap` and `fzf` at startup. If `fzf` is missing, skip the
       hotkey instead of failing.
 - [ ] Add `--version` and a `VERSION` variable.
@@ -169,7 +190,7 @@ Branch `cleanup`; then merge and tag `v0.1.0`.
 - [ ] Fix the "Bugs" section: issue #211 is fixed in rlwrap 0.48. State which
       setups are affected.
 - [ ] Explain the history file location (B6).
-- [ ] Add a LICENSE (your choice of license).
+- [ ] Add an MIT LICENSE (decided).
 
 ### Tooling
 
@@ -185,8 +206,9 @@ Branch `cleanup`; then merge and tag `v0.1.0`.
 1. **mmath**: one paragraph. "An interactive terminal for Mathematica's kernel:
    line editing, persistent history, fuzzy history search, TAB completion of
    Mathematica names, colored prompt. It runs the `math` kernel under
-   [rlwrap]." Add one line on the name: `mmath`, not `math`, because `math` is
-   a fish builtin and also a name of Wolfram's own kernel executable.
+   [rlwrap]." Add one line on the name: if Wolfram Language is installed,
+   `math` is probably already on your PATH as Wolfram's kernel; this is a
+   different program that runs it, hence `mmath`.
 2. **Quick start**: dependencies (`rlwrap`, optional `fzf`), `./install.sh`, `mmath`.
 3. **Using it**: a table of keys (TAB, Up/Down, C-r, C-g for fzf, C-^ for the
    editor if enabled). What TAB completes in which context. Where history lives.
@@ -209,19 +231,23 @@ Branch `completion`; then merge and tag `v0.2.0`.
 
 ### 3.1 Ship our own rlwrap filter instead of editing `/usr/share`
 
-Add `filters/mmath_filter` (Perl, using `RlwrapFilter.pm`; or Python, using
-`rlwrapfilter.py`). Run it with `RLWRAP_FILTERDIR=<install dir>/filters` (see
-quirks above). One filter does everything, so there is no `pipeline` filter,
-which has its own filter-directory bug before 0.48:
+Add `filters/mmath_filter`, written in Python (decided) on top of the
+`rlwrapfilter.py` module that ships with rlwrap. The filter puts
+`/usr/share/rlwrap/filters` on `sys.path` to import it. `install.sh` copies the
+filter to `~/.local/share/mmath/filters/`. mmath runs it as
+`RLWRAP_FILTERDIR=~/.local/share/mmath/filters rlwrap -z mmath_filter …`
+(see quirks above). One filter does everything, so there is no `pipeline`
+filter, which has its own filter-directory bug before 0.48:
 
 - **Hotkey handler**: fzf history search, with the logic copied from
   `handle_hotkeys`, bound to whatever key the user chooses. This removes both
   `/usr/share` edits (B4) and the #211 crash. Our filter controls its own word
   splitting, so `RLWRAP_BREAK_CHARS` no longer matters.
 - **Completion handler**: context-aware (3.2).
-- **Echo handler**: recolor the line after Enter (section 4.1). This is optional.
+- **Echo handler**: recolor the line after Enter (Phase 3, section 4).
 
-Key binding: today `~/.inputrc` binds `"\C-g": rlwrap-hotkey` globally, for every
+Which key opens fzf is still open (see open question 1). Where to put the
+binding: today `~/.inputrc` binds `"\C-g": rlwrap-hotkey` globally, for every
 readline program, and C-g normally means readline's *abort*. Two options:
 
 - Put the binding inside `$if mmath … $endif`, which requires running rlwrap
@@ -247,7 +273,7 @@ string and symbol candidates outside one. Planned rules:
 
 Then:
 
-- Drop `-c` (fixes C1 and B5) and `-r` (fixes C3). Keep `-f` only to turn
+- Drop `-c` (fixes C1 and B5) and `-r` (fixes C3; decided). Keep `-f` only to turn
   completion on, pointing at the symbol list.
 - File names inside strings will contain `.`, `-` and `/`, which stay word
   breaks. The filter has to return the right fragments. If the fragments look
@@ -288,7 +314,7 @@ cheapest first:
 |---|---|---|
 | `--no-f` | `--no-symbol-completion` | |
 | `--no-c` | `--no-file-completion` | Now means "no file names inside strings" |
-| `--no-r` | (removed, or `--remember-words`, off by default) | Replaced by 3.4 |
+| `--no-r` | removed (decided); accepted and ignored for one release | `-r` itself is dropped; 3.4 replaces it |
 | `--no-z` | `--no-fzf` | Or `--no-history-search` |
 | `-p`, `--prompt-color` | unchanged; also accept `--prompt-colour` | |
 | — | `--kernel PATH`, `--history-file FILE` | |
@@ -320,7 +346,7 @@ Options:
       --no-file-completion   Don't complete file names inside strings.
       --no-fzf               Don't bind Ctrl-G to fzf history search.
       --kernel PATH          Kernel to run (default: $MMATH_KERNEL, else math).
-      --history-file FILE    (default: ~/.math_history)
+      --history-file FILE    (default: ~/.mmath_history)
       --dry-run              Print the command mmath would run, and exit.
       --rlwrap-opts OPTS     Extra rlwrap options (advanced; see README).
   -h, --help, --version
@@ -344,9 +370,12 @@ Examples:
 
 ---
 
-## 4. Syntax highlighting
+## 4. Phase 3: Color within rlwrap (output, and input after Enter)
 
-### 4.1 What rlwrap can do (partial highlighting)
+Branch `color`; then merge and tag `v0.3.0`. This phase still uses only bash,
+rlwrap and the Python filter from Phase 2.
+
+### 4.1 What rlwrap can and can't do
 
 | Technique | Status |
 |---|---|
@@ -355,7 +384,39 @@ Examples:
 | **Highlight in an external editor** with `-m -M .wl` | rlwrap's multi-line mode: Ctrl-^ opens the current input in `$RLWRAP_EDITOR`, in a temp file named `*.wl`. Vim and Emacs highlight it there. Good for long inputs. |
 | Live highlighting while typing | **Not possible.** readline has no hook for coloring the edit buffer (only `rl_redisplay_function`, which rlwrap doesn't expose), and rlwrap has no such feature. |
 
-### 4.2 Live highlighting means another line editor. Options:
+### 4.2 Output coloring: tasks
+
+- [ ] Color `Out[n]=` (and `Out[n]//Form=`) to match the prompt, so outputs are
+      easy to find when scrolling back.
+- [ ] Color messages (`Power::infy: …`) and the `General::stop` line in a
+      warning color.
+- [ ] Color the output expression itself: numbers, operators, brackets,
+      built-in names (from `symbols.txt`). Inserting ANSI codes doesn't move
+      any characters, so 2D layout (exponents on the line above, fractions)
+      stays intact. Limits:
+      - The terminal default `OutputForm` prints strings without quotes, so
+        strings look like symbols.
+      - Tokens split across 2D lines may get odd colors.
+      - Users who want exact coloring can set `$PrePrint = InputForm`, which
+        prints one line per output.
+- [ ] Buffer output to whole lines before coloring (output arrives in chunks).
+      Don't wait for the next prompt, so long `Print` loops still stream.
+- [ ] Recolor the input line after Enter (echo handler), with the same colorer.
+- [ ] Use Pygments when it's installed. Otherwise fall back to a small regex
+      colorer.
+- [ ] Add `--color=auto|always|never` and respect the `NO_COLOR` environment
+      variable.
+- [ ] Optional: `-m -M .wl`, so Ctrl-^ edits long input in `$EDITOR` with
+      syntax highlighting.
+
+---
+
+## 5. Phase 4: Highlighting while you type (leaves rlwrap)
+
+Branch `pt-frontend`. Start with spikes; release only once it handles the
+everyday cases.
+
+### 5.1 Live highlighting needs another line editor. Options:
 
 | Option | Live highlighting | Completion | Kernel I/O | Effort | Notes |
 |---|---|---|---|---|---|
@@ -383,12 +444,7 @@ Prior art:
 
 ---
 
-## 5. Phase 3–4: prompt_toolkit front end (`mmath --ui=pt`, or a separate `mmath-pt`)
-
-Branch `pt-frontend`. Start with spikes; release only once it handles the
-everyday cases.
-
-### 5.1 Design sketch (option A)
+### 5.2 Design sketch (option A)
 
 - Start `math -rawterm` under `pexpect` with pty echo turned off. Read output
   until a `In[n]:= ` prompt appears (or until output stalls without a trailing
@@ -407,9 +463,9 @@ everyday cases.
 - Ctrl-C during evaluation sends SIGINT to the kernel and shows its interrupt
   menu.
 - Stream kernel output as it arrives (long `Print` loops), with optional output
-  coloring as in 4.1.
+  coloring as in Phase 3 (section 4).
 
-### 5.2 Spikes, in order
+### 5.3 Spikes, in order
 
 1. A minimal loop: prompt → kernel → print output. Check `Print`, messages,
    2D output, `Out[n]//Form=`, and `Quit`.
@@ -421,7 +477,7 @@ everyday cases.
 5. User-symbol completion via the `$Post` export (3.4, option 2).
 6. Baseline comparison: try option C (`jupyter console`) for 30 minutes.
 
-### 5.3 Nice-to-haves after that
+### 5.4 Nice-to-haves after that
 
 - Notebook-style aliases: `Esc a Esc` → `α`, and `\alpha` → `α`. This would
   replace the LaTeX macros in `~/.inputrc`, which your notes say handle UTF-8
@@ -433,24 +489,20 @@ everyday cases.
 
 ---
 
-## 6. Open questions for you
+## 6. Open questions
 
-1. **History file name**: keep `~/.math_history`, or move to `~/.mmath_history`
-   (copied over once) and use `-C mmath` so that `$if mmath` works in
-   `~/.inputrc`? Given the naming decision, I recommend `~/.mmath_history` and
-   `-C mmath`. That also keeps the history separate from anything else that
-   runs `math` under rlwrap.
-2. **fzf key**: keep C-g (loses readline's abort), use C-r (what fzf users
-   expect, but replaces reverse-i-search), or use something like M-r?
-3. **Drop `-r` (remember every word seen)?** It is the main source of noise in
-   completion. I suggest replacing it with user-symbol completion (3.4).
-4. **Filter language**: Perl (`RlwrapFilter.pm`, like `handle_hotkeys`) or Python
-   (`rlwrapfilter.py`, so the code could be shared with the prompt_toolkit front
-   end)? I lean Python.
-5. ~~**Shell**: is it fine to move from `/bin/sh` to `bash`?~~ Decided: yes.
-6. **Front end packaging**: should the prompt_toolkit version be `mmath --ui=pt`
-   (one command) or a separate `mmath-pt`?
-7. **License** for the repo.
+Decided items are listed under "Decisions so far" at the top.
+
+1. **Which key opens fzf history search?** Ctrl-R stays readline's backward
+   search in every option below. The choice is which key gets fzf. Candidates:
+   Ctrl-G (today; loses readline's "cancel" key), Alt-S (unused by readline),
+   or no fzf key at all.
+2. **Front end packaging (Phase 4, can wait)**: one command with a switch
+   (`mmath --ui=pt`) or a second command (`mmath-pt`)?
+3. **GitHub**: should branches and tags be pushed to `origin`, and should each
+   release also become a GitHub release?
+4. **Old `~/bin/mmath`**: once `install.sh` puts the new one in `~/.local/bin`
+   (earlier on PATH), delete the stale copy in `~/bin`?
 
 ## Sources
 
