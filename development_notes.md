@@ -15,6 +15,9 @@ share/                     mmath's data directory, installed as-is
   session.wl               kernel hook: exports session names via $Post
   filters/mmath_filter     rlwrap filter (Python): completion, fzf, color
 tools/make-wordlists.wls   generates the two word lists from a kernel
+tools/screenshot.py        makes docs/screenshot.svg from a real session
+                           (needs pexpect and pyte; see the file)
+docs/screenshot.svg        the screenshot at the top of the README
 test/args.sh               command-line tests (mmath --dry-run)
 test/test_filter.py        unit tests for the filter's completion and color
 ```
