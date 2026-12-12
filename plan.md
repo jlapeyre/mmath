@@ -57,8 +57,7 @@ Leave `~/.Wolfram/mma_words` alone; it is only a fallback.
 - [x] `v0.3.1` (2026-12-08): the README features syntax highlighting, with a
       screenshot made by `tools/screenshot.py`; review fixes to the README.
       The first release published on GitHub.
-- [x] Fixes (2026-12-11, branch `fix-tab-hang-and-kernel-cleanup`, not yet
-      released): TAB at an empty prompt hung mmath (a bug in rlwrap 0.47.1's
+- [x] `v0.3.2` (2026-12-11, branch `fix-tab-hang-and-kernel-cleanup`): TAB at an empty prompt hung mmath (a bug in rlwrap 0.47.1's
       filter module, worked around in the filter); the kernel is ended when
       mmath ends, also on SIGTERM, SIGHUP and (Linux, `setpriv`) SIGKILL.
       See development_notes.md, "Signals and ending the session".
