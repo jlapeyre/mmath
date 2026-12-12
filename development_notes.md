@@ -141,11 +141,16 @@ What happens when mmath, rlwrap or the kernel gets a signal (checked
   rlwrap in the background and `wait`s for it: the HUP and TERM traps then
   run at once, and `cleanup` (the EXIT trap) sends SIGHUP to rlwrap's
   children (kernel and filter) and kills rlwrap if it is still there 3 s
-  later. A background command in a non-interactive shell reads `/dev/null`
-  unless its input is redirected, hence `<&0`; it also starts with SIGINT
-  ignored, but rlwrap installs its own handler, so Ctrl-C still reaches the
-  kernel. mmath ignores SIGINT itself (Ctrl-C goes to the whole foreground
-  process group, mmath included).
+  later.
+* `cleanup` ignores SIGHUP and SIGTERM first: closing the terminal sends
+  mmath SIGHUP twice (from the terminal, and from the shell, which passes it
+  on to its jobs), and the second would end the cleanup before the session
+  directory is removed.
+* A background command in a non-interactive shell reads `/dev/null` unless
+  its input is redirected, hence `<&0`. It also starts with SIGINT ignored,
+  but rlwrap installs its own handler, so Ctrl-C still reaches the kernel.
+  mmath ignores SIGINT itself (Ctrl-C goes to the whole foreground process
+  group, mmath included).
 * On Linux, `setpriv --pdeathsig HUP --` runs rlwrap and the kernel, so
   each gets SIGHUP when its parent dies, even of SIGKILL. The `math` script
   `exec`s `WolframKernel`, so the setting reaches the kernel.
