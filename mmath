@@ -28,6 +28,7 @@ OLD_HISTORY_FILE=$HOME/.math_history
 HISTORY_SIZE=10000
 EXTRA_RLWRAP_OPTS=()
 SESSION_DIR=
+RL_PID=
 
 # Kernel options that take a value.
 KERNEL_OPTS_WITH_ARG=" -activate -pwfile -initfile -run -script "
@@ -212,8 +213,28 @@ write_inputrc() {
     } > "$1"
 }
 
+# shellcheck disable=SC2317  # called from a trap
 cleanup() {
+    stop_session
     [ -n "$SESSION_DIR" ] && rm -rf "$SESSION_DIR"
+}
+
+# End the session: hang up the kernel (it ignores SIGTERM, but SIGHUP ends
+# it) and the filter, then wait a little for rlwrap to exit before killing
+# it. Called on exit, including on SIGHUP and SIGTERM.
+# shellcheck disable=SC2317  # called from a trap
+stop_session() {
+    local i=0
+    [ -n "$RL_PID" ] || return 0
+    if kill -0 "$RL_PID" 2>/dev/null; then
+        pkill -HUP -P "$RL_PID" 2>/dev/null || kill -HUP "$RL_PID" 2>/dev/null
+        while kill -0 "$RL_PID" 2>/dev/null && [ "$i" -lt 30 ]; do
+            sleep 0.1
+            i=$((i + 1))
+        done
+        kill -KILL "$RL_PID" 2>/dev/null
+    fi
+    RL_PID=
 }
 
 needs_value() {  # needs_value OPTION ARGC
@@ -465,9 +486,20 @@ if [ "$COMPLETE_SESSION" = 1 ]; then
 fi
 KARGS+=("${MATH_ARGS[@]}" -rawterm)
 
+# On Linux, rlwrap and the kernel get SIGHUP when their parent dies, even if
+# it was killed with SIGKILL, so no kernel is left running: setpriv
+# --pdeathsig (util-linux) sets that up, then runs the command.
+PDEATHSIG=()
+if sp=$(type -P setpriv); then
+    case $("$sp" --help 2>&1) in
+        *--pdeathsig*) PDEATHSIG=("$sp" --pdeathsig HUP --) ;;
+    esac
+fi
+
 CMD=()
 [ ${#ENV[@]} -gt 0 ] && CMD+=(env "${ENV[@]}")
-CMD+=(rlwrap "${RL[@]}" "$KERNEL_PATH" "${KARGS[@]}")
+CMD+=("${PDEATHSIG[@]}" rlwrap "${RL[@]}")
+CMD+=("${PDEATHSIG[@]}" "$KERNEL_PATH" "${KARGS[@]}")
 
 if [ "$DRY_RUN" = 1 ]; then
     for a in "${CMD[@]}"; do
@@ -484,14 +516,23 @@ if [ "$HISTORY_FILE" = "$DEFAULT_HISTORY_FILE" ] &&
         warn "copied your history from $OLD_HISTORY_FILE to $HISTORY_FILE"
 fi
 
-# Run rlwrap as a child (not exec), so that the session directory can be
-# removed afterwards.
-if [ -n "$SESSION_DIR" ]; then
-    trap cleanup EXIT
-    trap 'exit 129' HUP
-    trap 'exit 143' TERM
-    write_inputrc "$SESSION_DIR/inputrc"
-    "${CMD[@]}"
-    exit
-fi
-exec "${CMD[@]}"
+# Run rlwrap in the background and wait for it. bash runs a trap only after
+# the foreground command ends, so with rlwrap in the foreground, SIGTERM and
+# SIGHUP (e.g. the terminal was closed) would do nothing until the session
+# ended, and could leave the kernel running. A background command reads
+# /dev/null unless its input is redirected, hence the <&0. Ctrl-C is for
+# the kernel (rlwrap passes it on), so mmath itself ignores SIGINT.
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 143' TERM
+trap '' INT
+[ -n "$SESSION_DIR" ] && write_inputrc "$SESSION_DIR/inputrc"
+"${CMD[@]}" <&0 &
+RL_PID=$!
+status=0
+while kill -0 "$RL_PID" 2>/dev/null; do
+    wait "$RL_PID"
+    status=$?
+done
+RL_PID=
+exit "$status"
