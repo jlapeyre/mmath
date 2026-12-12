@@ -9,6 +9,7 @@ import importlib.util
 import os
 import re
 import tempfile
+import threading
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -384,6 +385,30 @@ class TestOutputColorer(unittest.TestCase):
         o = mf.OutputColorer(self.code, self.theme)
         self.assertEqual(o.feed("\r\n   1\r\n   2\r"), "\r\n")
         self.assertEqual(o.take_pending(), ("   1\r\n", "   2"))
+
+
+class TestReadPatiently(unittest.TestCase):
+    """A message bigger than the pipe buffer is read whole (rlwrap 0.47.1's
+    own read_patiently reads only part of it, and the filter then hangs)."""
+
+    def test_big_message(self):
+        size = 200000  # rlwrap's word list on TAB at an empty prompt: ~170 kB
+        data = bytes(range(256)) * (size // 256) + b"x" * (size % 256)
+        r, w = os.pipe()
+
+        def writer():
+            with os.fdopen(w, "wb") as f:
+                f.write(data + b"NEXT")
+
+        t = threading.Thread(target=writer)
+        t.start()
+        try:
+            self.assertEqual(bytes(mf.read_patiently(r, size)), data)
+            self.assertEqual(bytes(mf.read_patiently(r, 4)), b"NEXT")
+            self.assertEqual(bytes(mf.read_patiently(r, 4)), b"")  # EOF
+        finally:
+            t.join()
+            os.close(r)
 
 
 if __name__ == "__main__":

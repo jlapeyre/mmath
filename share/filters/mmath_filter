@@ -481,6 +481,25 @@ def fzf_history(fzf, line, history):
     return choice if r.returncode == 0 and choice else None
 
 
+def read_patiently(fh, count):
+    """Read exactly count bytes from file descriptor fh (fewer only at EOF).
+
+    Replaces rlwrapfilter.read_patiently, which in rlwrap 0.47.1 adds the
+    total read so far, not the bytes just read, to its count. A message
+    bigger than the pipe buffer (64 KiB), such as rlwrap's whole word list
+    when TAB is pressed on an empty word, is then read only in part. The
+    rest is taken for the next message, whose "length" is huge, so the
+    filter waits for ever and rlwrap, waiting for the filter, hangs too.
+    """
+    buf = bytearray()
+    while len(buf) < count:
+        chunk = os.read(fh, count - len(buf))
+        if not chunk:
+            break
+        buf += chunk
+    return buf
+
+
 def kernel_cwd():
     """The kernel's working directory (Linux), else the filter's."""
     pid = os.environ.get("RLWRAP_COMMAND_PID")
@@ -497,6 +516,7 @@ def main():
     if rlwrap_dir:
         sys.path.insert(0, rlwrap_dir)
     import rlwrapfilter
+    rlwrapfilter.read_patiently = read_patiently  # fix rlwrap 0.47.1's
 
     data_dir = os.environ.get("MMATH_DATA_DIR") or os.path.dirname(
         os.path.dirname(os.path.abspath(__file__)))
