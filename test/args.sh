@@ -34,6 +34,13 @@ mkfake "$tmp/nofzf" math rlwrap python3
 mkfake "$tmp/nopython" math rlwrap fzf
 mkfake "$tmp/nokernel" rlwrap python3 fzf
 mkfake "$tmp/wolframonly" wolfram rlwrap python3 fzf
+# setpriv: one that knows --pdeathsig (util-linux 2.33+) and an older one.
+mkdir -p "$tmp/setpriv" "$tmp/oldsetpriv"
+cp "$tmp/bin/"* "$tmp/setpriv/"
+cp "$tmp/bin/"* "$tmp/oldsetpriv/"
+printf '#!/bin/sh\necho " --pdeathsig keep|clear|<signal>"\n' > "$tmp/setpriv/setpriv"
+printf '#!/bin/sh\necho " --reuid <id>"\n' > "$tmp/oldsetpriv/setpriv"
+chmod +x "$tmp/setpriv/setpriv" "$tmp/oldsetpriv/setpriv"
 fake=$tmp/bin/math
 # rlwrap's Python module, where mmath looks for it relative to rlwrap.
 mkdir -p "$tmp/share/rlwrap/filters"
@@ -71,29 +78,44 @@ run() {
 }
 
 # split_command: split GOT into ENVS (VAR=value words after `env`), RARGS
-# (between rlwrap and the kernel) and KARGS (after the kernel).
+# (between rlwrap and the kernel) and KARGS (after the kernel). WRAPS is
+# "rlwrap kernel" with each of them that is run by `setpriv --pdeathsig HUP
+# --` (the words are checked); KERNEL_SEEN is the kernel.
 split_command() {
     local i=0 n=${#GOT[@]}
     ENVS=()
     RARGS=()
     KARGS=()
+    WRAPS=
     if [ "${GOT[0]}" = env ]; then
         i=1
-        while [ $i -lt "$n" ] && [ "${GOT[$i]}" != rlwrap ]; do
+        while [ $i -lt "$n" ] && [ "${GOT[$i]}" != rlwrap ] &&
+              [ "${GOT[$i]}" != "$tmp/setpriv/setpriv" ]; do
             ENVS+=("${GOT[$i]}")
             i=$((i + 1))
         done
+    fi
+    if [ "${GOT[$i]}" = "$tmp/setpriv/setpriv" ]; then
+        [ "${GOT[*]:$i:4}" = "${GOT[$i]} --pdeathsig HUP --" ] && WRAPS="rlwrap"
+        i=$((i + 4))
     fi
     if [ "${GOT[$i]}" = rlwrap ]; then
         i=$((i + 1))
         while [ $i -lt "$n" ]; do
             case ${GOT[$i]} in
                 */math|*/wolfram) break ;;
+                "$tmp/setpriv/setpriv")
+                    [ "${GOT[*]:$i:4}" = "${GOT[$i]} --pdeathsig HUP --" ] &&
+                        WRAPS="$WRAPS kernel"
+                    i=$((i + 4))
+                    break
+                    ;;
             esac
             RARGS+=("${GOT[$i]}")
             i=$((i + 1))
         done
     fi
+    WRAPS=${WRAPS# }
     KERNEL_SEEN=${GOT[$i]}
     i=$((i + 1))
     while [ $i -lt "$n" ]; do
@@ -339,6 +361,21 @@ check "no python3: word list still used" \
     [ "$(rl_value -f)" = "$REPO_SHARE/symbols.txt" ]
 check_not "no python3: no session hook" has_k -run
 check "no python3: inputrc still used" env_value INPUTRC
+
+# --- setpriv: no kernel left running if mmath is killed ---------------------
+
+run
+check "no setpriv: not used" [ -z "$WRAPS" ]
+MPATH=$tmp/setpriv run
+check "setpriv --pdeathsig: rlwrap and kernel" [ "$WRAPS" = "rlwrap kernel" ]
+check "setpriv --pdeathsig: kernel found" [ "$KERNEL_SEEN" = "$tmp/setpriv/math" ]
+check "setpriv --pdeathsig: rlwrap options" [ "$(rl_value -z)" = mmath_filter ]
+check "setpriv --pdeathsig: env" [ "$(env_value MMATH_COLOR)" = 0 ]
+MPATH=$tmp/oldsetpriv run
+check_not "setpriv without --pdeathsig: not used" \
+    has "$tmp/oldsetpriv/setpriv" "${GOT[@]}"
+MPATH=$tmp/setpriv run -script x.wl
+check "setpriv: not for batch options" [ "${GOT[*]}" = "$tmp/setpriv/math -script x.wl" ]
 
 # --- Finding the kernel -----------------------------------------------------
 

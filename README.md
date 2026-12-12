@@ -221,6 +221,10 @@ MMATH_FZF=/usr/bin/fzf
 MMATH_COLOR=1
 MMATH_PROMPT_COLOR=Cyan
 MMATH_SESSION_DIR=/run/user/1000/mmath.XXXXXX
+/usr/bin/setpriv
+--pdeathsig
+HUP
+--
 rlwrap
 -C
 mmath
@@ -234,6 +238,10 @@ mmath_filter
 /home/you/.local/share/mmath/symbols.txt
 -pCyan
 --extra-char-after-completion=
+/usr/bin/setpriv
+--pdeathsig
+HUP
+--
 /usr/local/bin/math
 -run
 'Block[{$ContextPath = {"System`"}}, Get["/home/you/.local/share/mmath/session.wl"]]'
@@ -243,6 +251,11 @@ mmath_filter
 The `XXXXXX` is filled in when mmath really runs; the directory holds the
 session's readline settings and the exported names, and is removed when mmath
 exits.
+
+mmath stays running while rlwrap runs, and ends the session when it ends: on
+`kill` (SIGTERM), when the terminal is closed (SIGHUP), or on exit for any
+other reason, it sends the kernel SIGHUP (the kernel ignores SIGTERM). Ctrl-C
+goes to the kernel, as in `math`.
 
 | Part                                  | Purpose                                                                                     |
 | ------------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -255,6 +268,7 @@ exits.
 | `-pCOLOR`                             | Prompt color                                                                                |
 | `--extra-char-after-completion=`      | Don't add a space after a completed name                                                    |
 | `-run '...session.wl...'`             | Load the hook that exports your names                                                       |
+| `setpriv --pdeathsig HUP --`          | Linux only: rlwrap and the kernel get SIGHUP if their parent dies, even of `kill -9`        |
 
 To pass more options to rlwrap, use `--rlwrap-opts`. The options are split at
 spaces; quotes inside them aren't supported. For example,
@@ -281,7 +295,14 @@ also stands for a line break; see `man rlwrap`.
 * **rlwrap 0.47**: the crash with fzf search and file completion
   ([rlwrap issue #211](https://github.com/hanslub42/rlwrap/issues/211)) no
   longer affects mmath, which uses neither rlwrap's `-c` nor its stock
-  `handle_hotkeys` filter.
+  `handle_hotkeys` filter. Nor does a bug in rlwrap 0.47.1's Python filter
+  module, which made mmath 0.3.1 and earlier hang on TAB at an empty prompt
+  (and would have on Ctrl-R with a history over 64 KiB): mmath's filter
+  replaces the faulty function.
+* **A kernel left running**: mmath ends its kernel when it exits, is killed
+  with `kill`, or its terminal is closed. After `kill -9`, that needs
+  `setpriv` with `--pdeathsig` (util-linux, Linux only); elsewhere, end the
+  kernel with `kill -HUP` (it ignores a plain `kill`).
 * **Highlighting of output is a best guess.** The kernel prints strings
   without quotes, so a word in a string that is also a Mathematica name is
   colored like one. In 2D output a number or name split across lines may be

@@ -78,6 +78,14 @@ Learned while writing `mmath_filter` (rlwrap 0.47.1):
   reads `/proc/$RLWRAP_COMMAND_PID/cwd` instead (Linux only).
 * fzf runs from the hotkey handler: it reads the candidates from a pipe and
   draws on `/dev/tty`.
+* rlwrap 0.47.1's `rlwrapfilter.read_patiently` adds the total read so far,
+  not the bytes just read, to its count, so a message bigger than the pipe
+  buffer (64 KiB) is read only in part; the rest is then read as the next
+  message, with a huge length, and the filter blocks for ever. rlwrap waits
+  for the filter on Enter, EOF and signals (Ctrl-C), so the session hangs.
+  TAB on an empty word sends rlwrap's whole `-f` list (all of `symbols.txt`,
+  ~170 kB) with the completion request, and Ctrl-R sends the whole history.
+  The filter replaces the function with a correct one at startup.
 
 ## Color notes
 
@@ -115,6 +123,40 @@ Learned while writing `mmath_filter` (rlwrap 0.47.1):
   print strings in InputForm (with quotes).
 * `Names["System`*"]` includes about 170 formal symbols made of private-use
   characters; the word-list generator leaves them out.
+
+## Signals and ending the session
+
+What happens when mmath, rlwrap or the kernel gets a signal (checked
+2026-12-11, rlwrap 0.47.1, Mathematica 15.0.1):
+
+* The kernel ignores SIGTERM, idle or busy. SIGHUP ends it, even in the
+  middle of a computation. SIGINT brings up its `Interrupt>` menu (at an idle
+  prompt, only after the next input line).
+* rlwrap passes SIGTERM, SIGHUP and SIGINT on to the kernel, through the
+  filter (a signal message, which the filter must answer). On SIGTERM it
+  then waits for the kernel, which doesn't die. When the terminal goes away,
+  rlwrap and the filter both get SIGHUP; the filter dies, the kernel doesn't
+  get the SIGHUP, and rlwrap waits for it for ever.
+* bash runs a trap only after the foreground command ends. So mmath runs
+  rlwrap in the background and `wait`s for it: the HUP and TERM traps then
+  run at once, and `cleanup` (the EXIT trap) sends SIGHUP to rlwrap's
+  children (kernel and filter) and kills rlwrap if it is still there 3 s
+  later.
+* `cleanup` ignores SIGHUP and SIGTERM first: closing the terminal sends
+  mmath SIGHUP twice (from the terminal, and from the shell, which passes it
+  on to its jobs), and the second would end the cleanup before the session
+  directory is removed.
+* A background command in a non-interactive shell reads `/dev/null` unless
+  its input is redirected, hence `<&0`. It also starts with SIGINT ignored,
+  but rlwrap installs its own handler, so Ctrl-C still reaches the kernel.
+  mmath ignores SIGINT itself (Ctrl-C goes to the whole foreground process
+  group, mmath included).
+* On Linux, `setpriv --pdeathsig HUP --` runs rlwrap and the kernel, so
+  each gets SIGHUP when its parent dies, even of SIGKILL. The `math` script
+  `exec`s `WolframKernel`, so the setting reaches the kernel.
+* To test, run mmath from an interactive shell in a pty (e.g. pexpect
+  spawning `bash --norc -i`), not directly: with mmath as the session
+  leader, the pty's own SIGHUP hides problems that show up in a terminal.
 
 ## History file location
 
