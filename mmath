@@ -213,8 +213,11 @@ write_inputrc() {
     } > "$1"
 }
 
+# On exit. A second SIGHUP (closing the terminal sends one to mmath and one
+# to the shell, which passes it on) must not cut the cleanup short.
 # shellcheck disable=SC2317  # called from a trap
 cleanup() {
+    trap '' HUP TERM
     stop_session
     [ -n "$SESSION_DIR" ] && rm -rf "$SESSION_DIR"
 }
